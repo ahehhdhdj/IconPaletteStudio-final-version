@@ -290,7 +290,11 @@ export async function buildZipArchive(items: IconItem[]): Promise<Blob> {
     const exp = await getExportData(item);
     zip.file(uniqueExportName(exp.fileName, usedNames), exp.blob);
   }
-  return zip.generateAsync({ type: 'blob', compression: 'STORE' });
+  return zip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
 }
 
 export async function buildMtzArchive(
@@ -341,13 +345,17 @@ export async function buildMtzArchive(
       }
       const base = norm.split('/').pop() || norm;
       const xxhdpiPath = `res/drawable-xxhdpi/${base}`;
-      if (!writtenPaths.has(xxhdpiPath.toLowerCase())) {
+      if (!/^res\/drawable/i.test(norm) && !writtenPaths.has(xxhdpiPath.toLowerCase())) {
         innerZip.file(xxhdpiPath, data);
         writtenPaths.add(xxhdpiPath.toLowerCase());
       }
     }
 
-    return innerZip.generateAsync({ type: 'uint8array', compression: 'STORE' });
+    return innerZip.generateAsync({
+      type: 'uint8array',
+      compression: 'DEFLATE',
+      compressionOptions: { level: 6 },
+    });
   };
 
   const outerZip = new JSZip();
@@ -399,5 +407,9 @@ export async function buildMtzArchive(
     outerZip.file('description.xml', descXml);
   }
 
-  return outerZip.generateAsync({ type: 'blob', compression: 'STORE' });
+  return outerZip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
 }

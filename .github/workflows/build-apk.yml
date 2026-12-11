@@ -51,6 +51,9 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+          mkdir -p android/app/src/main/java/com/iconpalettestudio/app
+          cp android-native/FolderPickerPlugin.java android/app/src/main/java/com/iconpalettestudio/app/FolderPickerPlugin.java
+          cp android-native/MainActivity.java android/app/src/main/java/com/iconpalettestudio/app/MainActivity.java
 
       - name: Generate Android app icon
         run: |

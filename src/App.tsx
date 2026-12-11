@@ -21,6 +21,7 @@ import {
   buildZipArchive,
   extractImagesFromFileList,
 } from './utils/archiveHandler';
+import { pickNativeAndroidFolder } from './utils/nativeFolderPicker';
 import {
   baseFileName,
   createDemoIconBlobs,
@@ -400,6 +401,27 @@ export function App() {
     [buildSpec]
   );
 
+  const handlePickNativeFolder = useCallback(async () => {
+    try {
+      setStatusText('Открытие папки...');
+      const res = await pickNativeAndroidFolder((loaded, total) => {
+        setStatusText(`Чтение файлов из папки: ${loaded} / ${total}`);
+      });
+      if (res.cancelled) {
+        setStatusText('Выбор папки отменён');
+        return;
+      }
+      if (!res.files.length) {
+        setStatusText('В выбранной папке нет PNG/JPG/WebP');
+        return;
+      }
+      await handleFilesSelected(res.files, true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatusText(`Не удалось прочитать папку: ${msg}`);
+    }
+  }, [handleFilesSelected]);
+
   const handleLoadDemo = async () => {
     const samples = await createDemoIconBlobs();
     const nextList = [...itemsRef.current];
@@ -512,6 +534,7 @@ export function App() {
       <Header
         onFilesSelected={handleFilesSelected}
         onFolderEmpty={() => setStatusText('В выбранной папке нет PNG/JPG/WebP')}
+        onPickNativeFolder={handlePickNativeFolder}
         onDownloadAll={handleDownloadAll}
         onExportZip={handleExportZip}
         onExportMtz={handleExportMtz}

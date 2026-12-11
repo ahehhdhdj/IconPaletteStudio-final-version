@@ -15,9 +15,11 @@
     "@capacitor/core": "^9.1.1",
     "@capacitor/filesystem": "^9.0.0",
     "@capacitor/share": "^9.0.2",
+    "@types/upng-js": "^2.1.5",
     "jszip": "^3.10.1",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "upng-js": "^2.1.0"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",

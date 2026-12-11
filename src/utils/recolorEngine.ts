@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import UPNG from 'upng-js';
 import type {
   IconItem,
   LumaBounds,
@@ -785,13 +786,35 @@ export async function getExportData(
       c.drawImage(src, 0, 0);
     }
   }
-  const quality =
-    fmt.mime === 'image/jpeg' ? 0.95 : fmt.mime === 'image/webp' ? 1 : undefined;
-  let blob = await canvasToBlob(canvas, fmt.mime, quality);
-  if (!blob || blob.type !== fmt.mime) {
-    blob = await canvasToBlob(src, 'image/png');
-    fmt = { mime: 'image/png', ext: 'png' };
+
+  let blob: Blob | null = null;
+  if (fmt.mime === 'image/png') {
+    const ctx = src.getContext('2d', { willReadFrequently: true });
+    if (ctx) {
+      try {
+        const imgData = ctx.getImageData(0, 0, src.width, src.height);
+        const rgbaCopy = new Uint8Array(imgData.data.length);
+        rgbaCopy.set(imgData.data);
+        const encoded = UPNG.encode([rgbaCopy.buffer], src.width, src.height, 256);
+        if (encoded && encoded.byteLength > 0) {
+          blob = new Blob([encoded], { type: 'image/png' });
+        }
+      } catch {
+        blob = null;
+      }
+    }
+    if (!blob) {
+      blob = await canvasToBlob(src, 'image/png');
+    }
+  } else {
+    const quality = fmt.mime === 'image/jpeg' ? 0.92 : fmt.mime === 'image/webp' ? 0.92 : undefined;
+    blob = await canvasToBlob(canvas, fmt.mime, quality);
+    if (!blob || blob.type !== fmt.mime) {
+      blob = await canvasToBlob(src, 'image/png');
+      fmt = { mime: 'image/png', ext: 'png' };
+    }
   }
+
   if (!blob) {
     throw new Error('Не удалось экспортировать изображение');
   }

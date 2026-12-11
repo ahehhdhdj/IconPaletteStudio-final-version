@@ -1,9 +1,11 @@
 import React, { useRef } from 'react';
+import { isNativeAndroid } from '../utils/nativeFolderPicker';
 import { RASTER_EXTS, fileExt } from '../utils/recolorEngine';
 
 interface HeaderProps {
   onFilesSelected: (files: File[], galleryOnly?: boolean) => void;
   onFolderEmpty: () => void;
+  onPickNativeFolder: () => void;
   onDownloadAll: () => void;
   onExportZip: () => void;
   onExportMtz: () => void;
@@ -12,6 +14,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   onFilesSelected,
   onFolderEmpty,
+  onPickNativeFolder,
   onDownloadAll,
   onExportZip,
   onExportMtz,
@@ -84,6 +87,10 @@ export const Header: React.FC<HeaderProps> = ({
             type="button"
             className="file-btn"
             onClick={() => {
+              if (isNativeAndroid()) {
+                onPickNativeFolder();
+                return;
+              }
               if (folderInputRef.current) {
                 folderInputRef.current.value = '';
                 folderInputRef.current.click();
