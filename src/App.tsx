@@ -450,7 +450,7 @@ export function App() {
 
   const handleDownloadSingle = async (item: IconItem) => {
     const exp = await getExportData(item);
-    deliverFile(exp.fileName, exp.mime, exp.blob);
+    await deliverFile(exp.fileName, exp.mime, exp.blob);
   };
 
   const handleDownloadAll = async () => {
@@ -463,7 +463,7 @@ export function App() {
     let sent = 0;
     for (const item of current) {
       const exp = await getExportData(item);
-      deliverFile(uniqueExportName(exp.fileName, usedNames), exp.mime, exp.blob);
+      await deliverFile(uniqueExportName(exp.fileName, usedNames), exp.mime, exp.blob);
       sent++;
       await new Promise((resolve) => window.setTimeout(resolve, 35));
     }
@@ -477,7 +477,7 @@ export function App() {
       return;
     }
     const blob = await buildZipArchive(current);
-    deliverFile('recolored_icons.zip', 'application/zip', blob);
+    await deliverFile('recolored_icons.zip', 'application/zip', blob);
     setStatusText(`ZIP готов (${current.length} иконок)`);
   };
 
@@ -495,7 +495,7 @@ export function App() {
         mtzInnerIconsZipRef.current,
         mtzIconsEntryPathRef.current
       );
-      deliverFile('recolored_theme.mtz', 'application/octet-stream', blob);
+      await deliverFile('recolored_theme.mtz', 'application/octet-stream', blob);
       setStatusText(`MTZ готов (${current.length} иконок)`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

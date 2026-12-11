@@ -20,3 +20,12 @@
 npm install
 npm run dev
 ```
+
+## Сборка Android APK через GitHub Actions
+
+В репозиторий добавлен workflow `.github/workflows/build-apk.yml` и конфигурация `capacitor.config.json`.
+
+1. Загрузите проект в репозиторий на GitHub (ветка `main` или `master`).
+2. Откройте вкладку **Actions** → **Build Android APK** (сборка запускается автоматически при пуше или вручную кнопкой **Run workflow**).
+3. После завершения сборки скачайте артефакт `icon-palette-studio-apk` с готовым `app-debug.apk`.
+

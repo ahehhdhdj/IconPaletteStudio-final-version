@@ -1,0 +1,8 @@
+{
+  "appId": "com.iconpalettestudio.app",
+  "appName": "Icon Palette Studio",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#0c0d14"
+  }
+}

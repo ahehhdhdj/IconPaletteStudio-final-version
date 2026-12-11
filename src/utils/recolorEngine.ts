@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import type {
   IconItem,
   LumaBounds,
@@ -820,7 +823,36 @@ export function uniqueExportName(rawName: string, usedNames: Set<string>): strin
   return unique;
 }
 
-export function deliverFile(fileName: string, _mimeType: string, blob: Blob): void {
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error('Failed to read file data'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+export async function deliverFile(fileName: string, _mimeType: string, blob: Blob): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    const base64Data = await blobToBase64(blob);
+    const written = await Filesystem.writeFile({
+      path: fileName,
+      data: base64Data,
+      directory: Directory.Cache,
+      recursive: true,
+    });
+    await Share.share({
+      title: fileName,
+      files: [written.uri],
+      dialogTitle: fileName,
+    });
+    return;
+  }
+
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
