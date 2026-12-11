@@ -1,0 +1,589 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type JSZip from 'jszip';
+import { CompareModal } from './components/CompareModal';
+import { Header } from './components/Header';
+import { IconGridPanel } from './components/IconGridPanel';
+import { SidebarControls } from './components/SidebarControls';
+import type {
+  GlowPosition,
+  GridBg,
+  IconItem,
+  IconShape,
+  PaletteSpec,
+  PolarityMode,
+  PresetPalette,
+  RecolorMode,
+  ShadowMode,
+  UiPrefs,
+} from './types/icon';
+import {
+  buildMtzArchive,
+  buildZipArchive,
+  extractImagesFromFileList,
+} from './utils/archiveHandler';
+import {
+  baseFileName,
+  createDemoIconBlobs,
+  createIconItemFromBlob,
+  deliverFile,
+  getExportData,
+  hexToRgb,
+  normalizeHex,
+  recolorItemPixels,
+  uniqueExportName,
+} from './utils/recolorEngine';
+
+const DEFAULT_UI_PREFS: UiPrefs = {
+  light: false,
+  compact: false,
+  accent: '#7c5cff',
+  shape: 'shape-rounded',
+};
+
+function loadInitialUiPrefs(): UiPrefs {
+  try {
+    const raw = localStorage.getItem('ips_ui_prefs');
+    if (raw) {
+      return { ...DEFAULT_UI_PREFS, ...JSON.parse(raw) };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return DEFAULT_UI_PREFS;
+}
+
+export function App() {
+  const [uiPrefs, setUiPrefs] = useState<UiPrefs>(loadInitialUiPrefs);
+  const [items, setItems] = useState<IconItem[]>([]);
+  const itemsRef = useRef<IconItem[]>(items);
+  itemsRef.current = items;
+
+  const [renderSeq, setRenderSeq] = useState(0);
+  const [bgHex, setBgHex] = useState('#070d29');
+  const [fgHex, setFgHex] = useState('#eef4ff');
+  const [bgText, setBgText] = useState('#070d29');
+  const [fgText, setFgText] = useState('#eef4ff');
+
+  const [glowEnabled, setGlowEnabled] = useState(true);
+  const [glowColorHex, setGlowColorHex] = useState('#265cff');
+  const [glowColorText, setGlowColorText] = useState('#265cff');
+  const [glowPosition, setGlowPosition] = useState<GlowPosition>('bottom');
+  const [glowIntensity, setGlowIntensity] = useState(88);
+  const [glowRadius, setGlowRadius] = useState(85);
+  const [symbolGlow, setSymbolGlow] = useState(20);
+  const [rimGlow, setRimGlow] = useState(18);
+
+  const [mode, setMode] = useState<RecolorMode>('adaptive');
+  const [polarity, setPolarity] = useState<PolarityMode>('auto');
+  const [shadow, setShadow] = useState<ShadowMode>('neutral');
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [gridClass, setGridClass] = useState<GridBg>('bg-checker');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [statusText, setStatusText] = useState('');
+
+  const mtzTemplateZipRef = useRef<JSZip | null>(null);
+  const mtzInnerIconsZipRef = useRef<JSZip | null>(null);
+  const mtzIconsEntryPathRef = useRef<string | null>(null);
+  const recolorTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    document.body.classList.toggle('ui-light', Boolean(uiPrefs.light));
+    document.body.classList.toggle('ui-compact', Boolean(uiPrefs.compact));
+    if (uiPrefs.accent) {
+      document.documentElement.style.setProperty('--accent', uiPrefs.accent);
+      document.documentElement.style.setProperty('--accent-2', uiPrefs.accent);
+    }
+    try {
+      localStorage.setItem('ips_ui_prefs', JSON.stringify(uiPrefs));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [uiPrefs]);
+
+  const updateUiPrefs = useCallback((patch: Partial<UiPrefs>) => {
+    setUiPrefs((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const buildSpec = useCallback(
+    (overrides?: {
+      bgHex?: string;
+      fgHex?: string;
+      mode?: RecolorMode;
+      polarity?: PolarityMode;
+      shadow?: ShadowMode;
+      glowEnabled?: boolean;
+      glowColorHex?: string;
+      glowPosition?: GlowPosition;
+      glowIntensity?: number;
+      glowRadius?: number;
+      symbolGlow?: number;
+      rimGlow?: number;
+    }): PaletteSpec => ({
+      dstBg: hexToRgb(overrides?.bgHex ?? bgHex),
+      dstFg: hexToRgb(overrides?.fgHex ?? fgHex),
+      mode: overrides?.mode ?? mode,
+      invert: (overrides?.polarity ?? polarity) === 'invert',
+      shadow: overrides?.shadow ?? shadow,
+      glow: {
+        enabled: overrides?.glowEnabled ?? glowEnabled,
+        color: hexToRgb(overrides?.glowColorHex ?? glowColorHex),
+        position: overrides?.glowPosition ?? glowPosition,
+        intensity: overrides?.glowIntensity ?? glowIntensity,
+        radius: overrides?.glowRadius ?? glowRadius,
+        symbolGlow: overrides?.symbolGlow ?? symbolGlow,
+        rimGlow: overrides?.rimGlow ?? rimGlow,
+      },
+    }),
+    [
+      bgHex,
+      fgHex,
+      mode,
+      polarity,
+      shadow,
+      glowEnabled,
+      glowColorHex,
+      glowPosition,
+      glowIntensity,
+      glowRadius,
+      symbolGlow,
+      rimGlow,
+    ]
+  );
+
+  const runRecolor = useCallback((targetItems: IconItem[], spec: PaletteSpec) => {
+    if (recolorTimerRef.current !== null) {
+      window.clearTimeout(recolorTimerRef.current);
+      recolorTimerRef.current = null;
+    }
+    const t0 = performance.now();
+    for (let i = 0; i < targetItems.length; i++) {
+      recolorItemPixels(targetItems[i], spec);
+    }
+    setRenderSeq((s) => s + 1);
+    if (targetItems.length > 0) {
+      const dt = (performance.now() - t0).toFixed(1);
+      setStatusText(`Окрашено PNG: ${targetItems.length} за ${dt} мс`);
+    }
+  }, []);
+
+  const scheduleRecolor = useCallback(
+    (spec: PaletteSpec, delayMs = 24) => {
+      if (recolorTimerRef.current !== null) {
+        window.clearTimeout(recolorTimerRef.current);
+      }
+      recolorTimerRef.current = window.setTimeout(() => {
+        recolorTimerRef.current = null;
+        runRecolor(itemsRef.current, spec);
+      }, delayMs);
+    },
+    [runRecolor]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (recolorTimerRef.current !== null) {
+        window.clearTimeout(recolorTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleBgPickerChange = (hex: string) => {
+    const norm = normalizeHex(hex) || hex;
+    setBgHex(norm);
+    setBgText(norm);
+    scheduleRecolor(buildSpec({ bgHex: norm }));
+  };
+
+  const handleFgPickerChange = (hex: string) => {
+    const norm = normalizeHex(hex) || hex;
+    setFgHex(norm);
+    setFgText(norm);
+    scheduleRecolor(buildSpec({ fgHex: norm }));
+  };
+
+  const handleBgTextChange = (text: string) => {
+    setBgText(text);
+    const norm = normalizeHex(text);
+    if (norm) {
+      setBgHex(norm);
+      scheduleRecolor(buildSpec({ bgHex: norm }));
+    }
+  };
+
+  const handleFgTextChange = (text: string) => {
+    setFgText(text);
+    const norm = normalizeHex(text);
+    if (norm) {
+      setFgHex(norm);
+      scheduleRecolor(buildSpec({ fgHex: norm }));
+    }
+  };
+
+  const handleGlowEnabledChange = (enabled: boolean) => {
+    setGlowEnabled(enabled);
+    runRecolor(itemsRef.current, buildSpec({ glowEnabled: enabled }));
+  };
+
+  const handleGlowColorPickerChange = (hex: string) => {
+    const norm = normalizeHex(hex) || hex;
+    setGlowColorHex(norm);
+    setGlowColorText(norm);
+    scheduleRecolor(buildSpec({ glowColorHex: norm }));
+  };
+
+  const handleGlowColorTextChange = (text: string) => {
+    setGlowColorText(text);
+    const norm = normalizeHex(text);
+    if (norm) {
+      setGlowColorHex(norm);
+      scheduleRecolor(buildSpec({ glowColorHex: norm }));
+    }
+  };
+
+  const handleGlowPositionChange = (pos: GlowPosition) => {
+    setGlowPosition(pos);
+    runRecolor(itemsRef.current, buildSpec({ glowPosition: pos }));
+  };
+
+  const handleGlowIntensityChange = (val: number) => {
+    setGlowIntensity(val);
+    scheduleRecolor(buildSpec({ glowIntensity: val }), 24);
+  };
+
+  const handleGlowRadiusChange = (val: number) => {
+    setGlowRadius(val);
+    scheduleRecolor(buildSpec({ glowRadius: val }), 24);
+  };
+
+  const handleSymbolGlowChange = (val: number) => {
+    setSymbolGlow(val);
+    scheduleRecolor(buildSpec({ symbolGlow: val }), 28);
+  };
+
+  const handleRimGlowChange = (val: number) => {
+    setRimGlow(val);
+    scheduleRecolor(buildSpec({ rimGlow: val }), 24);
+  };
+
+  const handleApplyPreset = (preset: PresetPalette) => {
+    const nBg = normalizeHex(preset.bg) || preset.bg;
+    const nFg = normalizeHex(preset.fg) || preset.fg;
+    setBgHex(nBg);
+    setBgText(nBg);
+    setFgHex(nFg);
+    setFgText(nFg);
+
+    if (preset.glow) {
+      const nGlow = normalizeHex(preset.glow.color) || preset.glow.color;
+      const nextPos = preset.glow.position ?? glowPosition;
+      const nextInt = preset.glow.intensity ?? glowIntensity;
+      const nextRad = preset.glow.radius ?? glowRadius;
+      const nextSym = preset.glow.symbolGlow ?? symbolGlow;
+      const nextRim = preset.glow.rimGlow ?? rimGlow;
+      setGlowEnabled(preset.glow.enabled);
+      setGlowColorHex(nGlow);
+      setGlowColorText(nGlow);
+      setGlowPosition(nextPos);
+      setGlowIntensity(nextInt);
+      setGlowRadius(nextRad);
+      setSymbolGlow(nextSym);
+      setRimGlow(nextRim);
+      runRecolor(
+        itemsRef.current,
+        buildSpec({
+          bgHex: nBg,
+          fgHex: nFg,
+          glowEnabled: preset.glow.enabled,
+          glowColorHex: nGlow,
+          glowPosition: nextPos,
+          glowIntensity: nextInt,
+          glowRadius: nextRad,
+          symbolGlow: nextSym,
+          rimGlow: nextRim,
+        })
+      );
+    } else {
+      runRecolor(itemsRef.current, buildSpec({ bgHex: nBg, fgHex: nFg }));
+    }
+  };
+
+  const handleSwapColors = () => {
+    const nBg = normalizeHex(fgHex) || fgHex;
+    const nFg = normalizeHex(bgHex) || bgHex;
+    setBgHex(nBg);
+    setBgText(nBg);
+    setFgHex(nFg);
+    setFgText(nFg);
+    runRecolor(itemsRef.current, buildSpec({ bgHex: nBg, fgHex: nFg }));
+  };
+
+  const handleRecolorNow = () => {
+    if (!itemsRef.current.length) {
+      setStatusText('Сначала загрузите PNG-иконки');
+      return;
+    }
+    runRecolor(itemsRef.current, buildSpec());
+  };
+
+  const handleModeChange = (nextMode: RecolorMode) => {
+    setMode(nextMode);
+    runRecolor(itemsRef.current, buildSpec({ mode: nextMode }));
+  };
+
+  const handlePolarityChange = (nextPolarity: PolarityMode) => {
+    setPolarity(nextPolarity);
+    runRecolor(itemsRef.current, buildSpec({ polarity: nextPolarity }));
+  };
+
+  const handleShadowChange = (nextShadow: ShadowMode) => {
+    setShadow(nextShadow);
+    runRecolor(itemsRef.current, buildSpec({ shadow: nextShadow }));
+  };
+
+  const handleFilesSelected = useCallback(
+    async (files: File[], galleryOnly = false) => {
+      if (!files.length) return;
+      const t0 = performance.now();
+      setStatusText(galleryOnly ? 'Загрузка из галереи...' : 'Обработка файлов...');
+
+      const extracted = await extractImagesFromFileList(files, galleryOnly);
+      if (extracted.mtzTemplateZip) {
+        mtzTemplateZipRef.current = extracted.mtzTemplateZip;
+        mtzInnerIconsZipRef.current = extracted.mtzInnerIconsZip;
+        mtzIconsEntryPathRef.current = extracted.mtzIconsEntryPath;
+      }
+
+      const nextList = [...itemsRef.current];
+      let addedCount = 0;
+
+      for (const task of extracted.dedupedTasks) {
+        try {
+          const entry = await createIconItemFromBlob(
+            task.name,
+            task.blob,
+            task.zipPath || null
+          );
+          const baseName = baseFileName(task.name) || 'icon.png';
+          const existingIdx = nextList.findIndex((x) => x.name === baseName);
+          if (existingIdx >= 0) {
+            nextList[existingIdx] = entry;
+          } else {
+            nextList.push(entry);
+          }
+          addedCount++;
+        } catch {
+          // Silently skip non-decodable entries
+        }
+      }
+
+      if (addedCount > 0) {
+        const spec = buildSpec();
+        for (let i = 0; i < nextList.length; i++) {
+          recolorItemPixels(nextList[i], spec);
+        }
+        setItems(nextList);
+        setRenderSeq((s) => s + 1);
+      }
+
+      const elapsed = Math.round(performance.now() - t0);
+      if (addedCount > 0) {
+        setStatusText(`Загружено иконок: ${addedCount} (${elapsed} мс)`);
+      } else if (nextList.length > 0) {
+        setStatusText(`Новых иконок не добавлено (в списке уже есть: ${nextList.length})`);
+      } else if (extracted.unreadableCount > 0) {
+        setStatusText('Архив пуст, повреждён или не содержит изображений');
+      } else {
+        setStatusText('В архиве не найдено растровых PNG/JPG/WebP иконок');
+      }
+    },
+    [buildSpec]
+  );
+
+  const handleLoadDemo = async () => {
+    const samples = await createDemoIconBlobs();
+    const nextList = [...itemsRef.current];
+    for (const s of samples) {
+      const entry = await createIconItemFromBlob(s.name, s.blob);
+      const existingIdx = nextList.findIndex((x) => x.name === entry.name);
+      if (existingIdx >= 0) {
+        nextList[existingIdx] = entry;
+      } else {
+        nextList.push(entry);
+      }
+    }
+    const spec = buildSpec();
+    for (let i = 0; i < nextList.length; i++) {
+      recolorItemPixels(nextList[i], spec);
+    }
+    setItems(nextList);
+    setRenderSeq((s) => s + 1);
+    setStatusText('Загружены 4 демо-иконки');
+  };
+
+  const handleDeleteById = (id: string) => {
+    const idx = itemsRef.current.findIndex((x) => x.id === id);
+    if (idx < 0) return;
+    const removed = itemsRef.current[idx];
+    const nextList = itemsRef.current.filter((x) => x.id !== id);
+    if (selectedId === id) {
+      setSelectedId(null);
+    }
+    setItems(nextList);
+    setRenderSeq((s) => s + 1);
+    setStatusText(`Удалена иконка: ${removed.name} (осталось: ${nextList.length})`);
+  };
+
+  const handleClearAll = () => {
+    if (!itemsRef.current.length) {
+      setStatusText('Список иконок уже пуст');
+      return;
+    }
+    mtzTemplateZipRef.current = null;
+    mtzInnerIconsZipRef.current = null;
+    mtzIconsEntryPathRef.current = null;
+    setSelectedId(null);
+    setItems([]);
+    setRenderSeq((s) => s + 1);
+    setStatusText('Все иконки удалены');
+  };
+
+  const handleDownloadSingle = async (item: IconItem) => {
+    const exp = await getExportData(item);
+    deliverFile(exp.fileName, exp.mime, exp.blob);
+  };
+
+  const handleDownloadAll = async () => {
+    const current = itemsRef.current;
+    if (!current.length) {
+      setStatusText('Сначала загрузите иконки');
+      return;
+    }
+    const usedNames = new Set<string>();
+    let sent = 0;
+    for (const item of current) {
+      const exp = await getExportData(item);
+      deliverFile(uniqueExportName(exp.fileName, usedNames), exp.mime, exp.blob);
+      sent++;
+      await new Promise((resolve) => window.setTimeout(resolve, 35));
+    }
+    setStatusText(`Отправлено на скачивание иконок: ${sent}`);
+  };
+
+  const handleExportZip = async () => {
+    const current = itemsRef.current;
+    if (!current.length) {
+      setStatusText('Сначала загрузите иконки');
+      return;
+    }
+    const blob = await buildZipArchive(current);
+    deliverFile('recolored_icons.zip', 'application/zip', blob);
+    setStatusText(`ZIP готов (${current.length} иконок)`);
+  };
+
+  const handleExportMtz = async () => {
+    const current = itemsRef.current;
+    if (!current.length) {
+      setStatusText('Сначала загрузите иконки');
+      return;
+    }
+    try {
+      setStatusText('Сборка MTZ...');
+      const blob = await buildMtzArchive(
+        current,
+        mtzTemplateZipRef.current,
+        mtzInnerIconsZipRef.current,
+        mtzIconsEntryPathRef.current
+      );
+      deliverFile('recolored_theme.mtz', 'application/octet-stream', blob);
+      setStatusText(`MTZ готов (${current.length} иконок)`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatusText(`Ошибка сборки MTZ: ${msg}`);
+    }
+  };
+
+  const selectedItem = selectedId
+    ? items.find((item) => item.id === selectedId) ?? null
+    : null;
+
+  return (
+    <>
+      <Header
+        onFilesSelected={handleFilesSelected}
+        onFolderEmpty={() => setStatusText('В выбранной папке нет PNG/JPG/WebP')}
+        onDownloadAll={handleDownloadAll}
+        onExportZip={handleExportZip}
+        onExportMtz={handleExportMtz}
+      />
+
+      <main>
+        <SidebarControls
+          uiPrefs={uiPrefs}
+          onUpdateUiPrefs={updateUiPrefs}
+          bgHex={bgHex}
+          fgHex={fgHex}
+          bgText={bgText}
+          fgText={fgText}
+          onBgPickerChange={handleBgPickerChange}
+          onFgPickerChange={handleFgPickerChange}
+          onBgTextChange={handleBgTextChange}
+          onFgTextChange={handleFgTextChange}
+          glowEnabled={glowEnabled}
+          onGlowEnabledChange={handleGlowEnabledChange}
+          glowColorHex={glowColorHex}
+          glowColorText={glowColorText}
+          onGlowColorPickerChange={handleGlowColorPickerChange}
+          onGlowColorTextChange={handleGlowColorTextChange}
+          glowPosition={glowPosition}
+          onGlowPositionChange={handleGlowPositionChange}
+          glowIntensity={glowIntensity}
+          onGlowIntensityChange={handleGlowIntensityChange}
+          glowRadius={glowRadius}
+          onGlowRadiusChange={handleGlowRadiusChange}
+          symbolGlow={symbolGlow}
+          onSymbolGlowChange={handleSymbolGlowChange}
+          rimGlow={rimGlow}
+          onRimGlowChange={handleRimGlowChange}
+          onApplyPreset={handleApplyPreset}
+          onSwapColors={handleSwapColors}
+          onRecolorNow={handleRecolorNow}
+          mode={mode}
+          onModeChange={handleModeChange}
+          polarity={polarity}
+          onPolarityChange={handlePolarityChange}
+          shadow={shadow}
+          onShadowChange={handleShadowChange}
+          onLoadDemo={handleLoadDemo}
+          onDropFiles={(dropped) => handleFilesSelected(dropped, false)}
+          statusText={statusText}
+        />
+
+        <IconGridPanel
+          items={items}
+          renderSeq={renderSeq}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          shape={uiPrefs.shape}
+          onShapeChange={(shape: IconShape) => updateUiPrefs({ shape })}
+          gridClass={gridClass}
+          onGridClassChange={setGridClass}
+          onClearAll={handleClearAll}
+          onDeleteById={handleDeleteById}
+          onOpenCompare={(id) => setSelectedId(id)}
+        />
+      </main>
+
+      <CompareModal
+        item={selectedItem}
+        gridClass={gridClass}
+        renderSeq={renderSeq}
+        onClose={() => setSelectedId(null)}
+        onDelete={handleDeleteById}
+        onDownload={handleDownloadSingle}
+      />
+    </>
+  );
+}
+
+export default App;
