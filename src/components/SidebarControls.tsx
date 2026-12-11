@@ -64,6 +64,7 @@ const PRESETS: PresetPalette[] = [
 
 interface SidebarControlsProps {
   uiPrefs: UiPrefs;
+  isLightActive: boolean;
   onUpdateUiPrefs: (patch: Partial<UiPrefs>) => void;
   bgHex: string;
   fgHex: string;
@@ -105,6 +106,7 @@ interface SidebarControlsProps {
 
 export const SidebarControls: React.FC<SidebarControlsProps> = ({
   uiPrefs,
+  isLightActive,
   onUpdateUiPrefs,
   bgHex,
   fgHex,
@@ -151,10 +153,16 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
         <span style={{ color: 'var(--muted)', fontWeight: 600 }}>Интерфейс:</span>
         <button
           type="button"
-          className={`ui-pill${uiPrefs.light ? ' active' : ''}`}
-          onClick={() => onUpdateUiPrefs({ light: !uiPrefs.light })}
+          className={`ui-pill${isLightActive ? ' active' : ''}`}
+          onClick={() => {
+            const nextLight = !isLightActive;
+            onUpdateUiPrefs({
+              light: nextLight,
+              themeMode: nextLight ? 'light' : 'dark',
+            });
+          }}
         >
-          Светлая тема
+          {isLightActive ? 'Дневная тема' : 'Ночная тема'}
         </button>
         <button
           type="button"
@@ -164,16 +172,28 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
           Компактно
         </button>
         <div className="ui-accent-row" title="Цвет акцента UI">
-          {ACCENT_OPTIONS.map((accent) => (
-            <button
-              key={accent}
-              type="button"
-              className={`accent-dot${uiPrefs.accent === accent ? ' active-dot' : ''}`}
-              style={{ background: accent }}
-              aria-label={`Цвет акцента ${accent}`}
-              onClick={() => onUpdateUiPrefs({ accent })}
-            />
-          ))}
+          {ACCENT_OPTIONS.map((accent) => {
+            const currentAccent = isLightActive
+              ? uiPrefs.themeVariants.dayAccent
+              : uiPrefs.themeVariants.nightAccent;
+            return (
+              <button
+                key={accent}
+                type="button"
+                className={`accent-dot${currentAccent === accent ? ' active-dot' : ''}`}
+                style={{ background: accent }}
+                aria-label={`Цвет акцента ${accent}`}
+                onClick={() =>
+                  onUpdateUiPrefs({
+                    accent,
+                    themeVariants: isLightActive
+                      ? { ...uiPrefs.themeVariants, dayAccent: accent }
+                      : { ...uiPrefs.themeVariants, nightAccent: accent },
+                  })
+                }
+              />
+            );
+          })}
         </div>
       </div>
 

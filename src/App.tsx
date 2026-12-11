@@ -3,8 +3,10 @@ import type JSZip from 'jszip';
 import { CompareModal } from './components/CompareModal';
 import { Header } from './components/Header';
 import { IconGridPanel } from './components/IconGridPanel';
+import { SettingsPanel } from './components/SettingsPanel';
 import { SidebarControls } from './components/SidebarControls';
 import type {
+  AppTab,
   GlowPosition,
   GridBg,
   IconItem,
@@ -21,7 +23,13 @@ import {
   buildZipArchive,
   extractImagesFromFileList,
 } from './utils/archiveHandler';
-import { pickNativeAndroidFolder } from './utils/nativeFolderPicker';
+import {
+  isNativeAndroid,
+  pickNativeAndroidFolder,
+  pickNativeMtzSaveFolder,
+  saveBlobToNativeFolder,
+  supportsWebDirectorySavePicker,
+} from './utils/nativeFolderPicker';
 import {
   baseFileName,
   createDemoIconBlobs,
@@ -33,19 +41,60 @@ import {
   recolorItemPixels,
   uniqueExportName,
 } from './utils/recolorEngine';
+import { applyUiThemeToDocument, resolveIsLightTheme } from './utils/themePresets';
+import {
+  loadWebMtzDirHandle,
+  pickWebDirectoryHandle,
+  saveWebMtzDirHandle,
+  writeBlobToWebDirectory,
+} from './utils/webDirectoryStore';
 
 const DEFAULT_UI_PREFS: UiPrefs = {
   light: false,
+  themeMode: 'dark',
   compact: false,
   accent: '#7c5cff',
   shape: 'shape-rounded',
+  themeVariants: {
+    nightPreset: 'midnight',
+    nightAccent: '#7c5cff',
+    dayPreset: 'frost',
+    dayAccent: '#6d4aff',
+  },
+  mtzExport: {
+    folderName: '',
+    folderUri: '',
+    fileName: 'recolored_theme.mtz',
+    overwrite: true,
+  },
 };
 
 function loadInitialUiPrefs(): UiPrefs {
   try {
     const raw = localStorage.getItem('ips_ui_prefs');
     if (raw) {
-      return { ...DEFAULT_UI_PREFS, ...JSON.parse(raw) };
+      const parsed = JSON.parse(raw) as Partial<UiPrefs>;
+      const themeMode =
+        parsed.themeMode ?? (parsed.light ? 'light' : DEFAULT_UI_PREFS.themeMode);
+      return {
+        ...DEFAULT_UI_PREFS,
+        ...parsed,
+        themeMode,
+        themeVariants: {
+          ...DEFAULT_UI_PREFS.themeVariants,
+          ...(parsed.themeVariants || {}),
+          nightAccent:
+            parsed.themeVariants?.nightAccent ||
+            (!parsed.light && parsed.accent ? parsed.accent : DEFAULT_UI_PREFS.themeVariants.nightAccent),
+          dayAccent:
+            parsed.themeVariants?.dayAccent ||
+            (parsed.light && parsed.accent ? parsed.accent : DEFAULT_UI_PREFS.themeVariants.dayAccent),
+        },
+        mtzExport: {
+          ...DEFAULT_UI_PREFS.mtzExport,
+          ...(parsed.mtzExport || {}),
+        },
+      };
     }
   } catch {
     // Ignore storage errors
@@ -83,24 +132,45 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [statusText, setStatusText] = useState('');
 
+  const [activeTab, setActiveTab] = useState<AppTab>('studio');
+  const [systemPrefersLight, setSystemPrefersLight] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(prefers-color-scheme: light)').matches;
+  });
+
   const mtzTemplateZipRef = useRef<JSZip | null>(null);
   const mtzInnerIconsZipRef = useRef<JSZip | null>(null);
   const mtzIconsEntryPathRef = useRef<string | null>(null);
+  const webMtzDirRef = useRef<Awaited<ReturnType<typeof loadWebMtzDirHandle>>>(null);
   const recolorTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    document.body.classList.toggle('ui-light', Boolean(uiPrefs.light));
-    document.body.classList.toggle('ui-compact', Boolean(uiPrefs.compact));
-    if (uiPrefs.accent) {
-      document.documentElement.style.setProperty('--accent', uiPrefs.accent);
-      document.documentElement.style.setProperty('--accent-2', uiPrefs.accent);
-    }
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersLight(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    if (isNativeAndroid()) return;
+    loadWebMtzDirHandle().then((handle) => {
+      if (handle) {
+        webMtzDirRef.current = handle;
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    applyUiThemeToDocument(uiPrefs, systemPrefersLight);
     try {
       localStorage.setItem('ips_ui_prefs', JSON.stringify(uiPrefs));
     } catch {
       // Ignore storage errors
     }
-  }, [uiPrefs]);
+  }, [uiPrefs, systemPrefersLight]);
+
+  const isLightActive = resolveIsLightTheme(uiPrefs.themeMode, systemPrefersLight);
 
   const updateUiPrefs = useCallback((patch: Partial<UiPrefs>) => {
     setUiPrefs((prev) => ({ ...prev, ...patch }));
@@ -503,6 +573,64 @@ export function App() {
     setStatusText(`ZIP готов (${current.length} иконок)`);
   };
 
+  const handlePickMtzFolder = useCallback(async () => {
+    try {
+      if (isNativeAndroid()) {
+        const res = await pickNativeMtzSaveFolder();
+        if (res.cancelled || !res.treeUri) {
+          setStatusText('Выбор папки для MTZ отменён');
+          return;
+        }
+        const folderName = res.folderName || 'Выбранная папка';
+        setUiPrefs((prev) => ({
+          ...prev,
+          mtzExport: {
+            ...prev.mtzExport,
+            folderName,
+            folderUri: res.treeUri || '',
+          },
+        }));
+        setStatusText(`Папка для MTZ выбрана: ${folderName}`);
+        return;
+      }
+
+      if (supportsWebDirectorySavePicker()) {
+        const res = await pickWebDirectoryHandle();
+        if (res.cancelled || !res.handle) {
+          setStatusText('Выбор папки для MTZ отменён');
+          return;
+        }
+        webMtzDirRef.current = res.handle;
+        setUiPrefs((prev) => ({
+          ...prev,
+          mtzExport: {
+            ...prev.mtzExport,
+            folderName: res.handle?.name || 'Выбранная папка',
+            folderUri: '',
+          },
+        }));
+        setStatusText(`Папка для MTZ выбрана: ${res.handle.name}`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatusText(`Не удалось выбрать папку: ${msg}`);
+    }
+  }, []);
+
+  const handleClearMtzFolder = useCallback(async () => {
+    webMtzDirRef.current = null;
+    await saveWebMtzDirHandle(null);
+    setUiPrefs((prev) => ({
+      ...prev,
+      mtzExport: {
+        ...prev.mtzExport,
+        folderName: '',
+        folderUri: '',
+      },
+    }));
+    setStatusText('Папка сохранения MTZ сброшена');
+  }, []);
+
   const handleExportMtz = async () => {
     const current = itemsRef.current;
     if (!current.length) {
@@ -517,7 +645,44 @@ export function App() {
         mtzInnerIconsZipRef.current,
         mtzIconsEntryPathRef.current
       );
-      await deliverFile('recolored_theme.mtz', 'application/octet-stream', blob);
+
+      const rawName = (uiPrefs.mtzExport.fileName || 'recolored_theme.mtz')
+        .replace(/[\\/:*?"<>|]/g, '_')
+        .trim();
+      const targetName = !rawName
+        ? 'recolored_theme.mtz'
+        : /\.mtz$/i.test(rawName)
+          ? rawName
+          : `${rawName}.mtz`;
+
+      if (isNativeAndroid() && uiPrefs.mtzExport.folderUri) {
+        const saved = await saveBlobToNativeFolder(
+          uiPrefs.mtzExport.folderUri,
+          targetName,
+          'application/octet-stream',
+          blob,
+          uiPrefs.mtzExport.overwrite
+        );
+        setStatusText(
+          `MTZ сохранён в папку «${uiPrefs.mtzExport.folderName}» (${saved.fileName})`
+        );
+        return;
+      }
+
+      if (!isNativeAndroid() && webMtzDirRef.current) {
+        const writtenName = await writeBlobToWebDirectory(
+          webMtzDirRef.current,
+          targetName,
+          blob,
+          uiPrefs.mtzExport.overwrite
+        );
+        setStatusText(
+          `MTZ сохранён в папку «${uiPrefs.mtzExport.folderName}» (${writtenName})`
+        );
+        return;
+      }
+
+      await deliverFile(targetName, 'application/octet-stream', blob);
       setStatusText(`MTZ готов (${current.length} иконок)`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -540,62 +705,109 @@ export function App() {
         onExportMtz={handleExportMtz}
       />
 
-      <main>
-        <SidebarControls
+      <div className="workspace-tabs-wrap">
+        <div className="workspace-tabs" role="tablist" aria-label="Разделы приложения">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'studio'}
+            className={`workspace-tab${activeTab === 'studio' ? ' active' : ''}`}
+            onClick={() => setActiveTab('studio')}
+          >
+            Студия
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'settings'}
+            className={`workspace-tab${activeTab === 'settings' ? ' active' : ''}`}
+            onClick={() => setActiveTab('settings')}
+          >
+            Настройки
+          </button>
+        </div>
+
+        <div className="workspace-tab-meta">
+          <span>Тема: {isLightActive ? 'Дневная' : 'Ночная'}</span>
+          {uiPrefs.mtzExport.folderName && (
+            <>
+              <span aria-hidden="true"> · </span>
+              <span>MTZ: {uiPrefs.mtzExport.folderName}</span>
+            </>
+          )}
+        </div>
+      </div>
+
+      {activeTab === 'studio' ? (
+        <main>
+          <SidebarControls
+            uiPrefs={uiPrefs}
+            isLightActive={isLightActive}
+            onUpdateUiPrefs={updateUiPrefs}
+            bgHex={bgHex}
+            fgHex={fgHex}
+            bgText={bgText}
+            fgText={fgText}
+            onBgPickerChange={handleBgPickerChange}
+            onFgPickerChange={handleFgPickerChange}
+            onBgTextChange={handleBgTextChange}
+            onFgTextChange={handleFgTextChange}
+            glowEnabled={glowEnabled}
+            onGlowEnabledChange={handleGlowEnabledChange}
+            glowColorHex={glowColorHex}
+            glowColorText={glowColorText}
+            onGlowColorPickerChange={handleGlowColorPickerChange}
+            onGlowColorTextChange={handleGlowColorTextChange}
+            glowPosition={glowPosition}
+            onGlowPositionChange={handleGlowPositionChange}
+            glowIntensity={glowIntensity}
+            onGlowIntensityChange={handleGlowIntensityChange}
+            glowRadius={glowRadius}
+            onGlowRadiusChange={handleGlowRadiusChange}
+            symbolGlow={symbolGlow}
+            onSymbolGlowChange={handleSymbolGlowChange}
+            rimGlow={rimGlow}
+            onRimGlowChange={handleRimGlowChange}
+            onApplyPreset={handleApplyPreset}
+            onSwapColors={handleSwapColors}
+            onRecolorNow={handleRecolorNow}
+            mode={mode}
+            onModeChange={handleModeChange}
+            polarity={polarity}
+            onPolarityChange={handlePolarityChange}
+            shadow={shadow}
+            onShadowChange={handleShadowChange}
+            onLoadDemo={handleLoadDemo}
+            onDropFiles={(dropped) => handleFilesSelected(dropped, false)}
+            statusText={statusText}
+          />
+
+          <IconGridPanel
+            items={items}
+            renderSeq={renderSeq}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            shape={uiPrefs.shape}
+            onShapeChange={(shape: IconShape) => updateUiPrefs({ shape })}
+            gridClass={gridClass}
+            onGridClassChange={setGridClass}
+            onClearAll={handleClearAll}
+            onDeleteById={handleDeleteById}
+            onOpenCompare={(id) => setSelectedId(id)}
+          />
+        </main>
+      ) : (
+        <SettingsPanel
           uiPrefs={uiPrefs}
           onUpdateUiPrefs={updateUiPrefs}
-          bgHex={bgHex}
-          fgHex={fgHex}
-          bgText={bgText}
-          fgText={fgText}
-          onBgPickerChange={handleBgPickerChange}
-          onFgPickerChange={handleFgPickerChange}
-          onBgTextChange={handleBgTextChange}
-          onFgTextChange={handleFgTextChange}
-          glowEnabled={glowEnabled}
-          onGlowEnabledChange={handleGlowEnabledChange}
-          glowColorHex={glowColorHex}
-          glowColorText={glowColorText}
-          onGlowColorPickerChange={handleGlowColorPickerChange}
-          onGlowColorTextChange={handleGlowColorTextChange}
-          glowPosition={glowPosition}
-          onGlowPositionChange={handleGlowPositionChange}
-          glowIntensity={glowIntensity}
-          onGlowIntensityChange={handleGlowIntensityChange}
-          glowRadius={glowRadius}
-          onGlowRadiusChange={handleGlowRadiusChange}
-          symbolGlow={symbolGlow}
-          onSymbolGlowChange={handleSymbolGlowChange}
-          rimGlow={rimGlow}
-          onRimGlowChange={handleRimGlowChange}
-          onApplyPreset={handleApplyPreset}
-          onSwapColors={handleSwapColors}
-          onRecolorNow={handleRecolorNow}
-          mode={mode}
-          onModeChange={handleModeChange}
-          polarity={polarity}
-          onPolarityChange={handlePolarityChange}
-          shadow={shadow}
-          onShadowChange={handleShadowChange}
-          onLoadDemo={handleLoadDemo}
-          onDropFiles={(dropped) => handleFilesSelected(dropped, false)}
+          onPickMtzFolder={handlePickMtzFolder}
+          onClearMtzFolder={handleClearMtzFolder}
+          onExportMtzNow={handleExportMtz}
+          hasIcons={items.length > 0}
+          iconCount={items.length}
           statusText={statusText}
         />
-
-        <IconGridPanel
-          items={items}
-          renderSeq={renderSeq}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          shape={uiPrefs.shape}
-          onShapeChange={(shape: IconShape) => updateUiPrefs({ shape })}
-          gridClass={gridClass}
-          onGridClassChange={setGridClass}
-          onClearAll={handleClearAll}
-          onDeleteById={handleDeleteById}
-          onOpenCompare={(id) => setSelectedId(id)}
-        />
-      </main>
+      )}
 
       <CompareModal
         item={selectedItem}

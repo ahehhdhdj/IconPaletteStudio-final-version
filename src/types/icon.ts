@@ -5,11 +5,33 @@ export type IconShape = 'shape-rounded' | 'shape-circle' | 'shape-square';
 export type GridBg = 'bg-checker' | 'bg-dark' | 'bg-light';
 export type GlowPosition = 'bottom' | 'center' | 'top' | 'bottom-right' | 'rim';
 
+export type AppTab = 'studio' | 'settings';
+export type ThemeMode = 'dark' | 'light' | 'system';
+export type NightThemePresetId = 'midnight' | 'graphite' | 'amoled';
+export type DayThemePresetId = 'frost' | 'paper' | 'pure';
+
+export interface ThemeVariantPrefs {
+  nightPreset: NightThemePresetId;
+  nightAccent: string;
+  dayPreset: DayThemePresetId;
+  dayAccent: string;
+}
+
+export interface MtzExportPrefs {
+  folderName: string;
+  folderUri: string;
+  fileName: string;
+  overwrite: boolean;
+}
+
 export interface UiPrefs {
   light: boolean;
+  themeMode: ThemeMode;
   compact: boolean;
   accent: string;
   shape: IconShape;
+  themeVariants: ThemeVariantPrefs;
+  mtzExport: MtzExportPrefs;
 }
 
 export interface LumaBounds {

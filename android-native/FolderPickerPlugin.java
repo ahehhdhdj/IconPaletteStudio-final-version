@@ -17,6 +17,7 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayDeque;
 import java.util.Locale;
 
@@ -33,6 +34,17 @@ public class FolderPickerPlugin extends Plugin {
             Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
         );
         startActivityForResult(call, intent, "onFolderPicked");
+    }
+
+    @PluginMethod
+    public void pickSaveFolder(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION |
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        );
+        startActivityForResult(call, intent, "onSaveFolderPicked");
     }
 
     @ActivityCallback
@@ -62,6 +74,118 @@ public class FolderPickerPlugin extends Plugin {
                 call.resolve(ret);
             } catch (Exception e) {
                 call.reject("Failed to read folder: " + e.getMessage(), e);
+            }
+        }).start();
+    }
+
+    @ActivityCallback
+    private void onSaveFolderPicked(PluginCall call, ActivityResult result) {
+        if (call == null) {
+            return;
+        }
+        if (
+            result.getResultCode() != Activity.RESULT_OK ||
+            result.getData() == null ||
+            result.getData().getData() == null
+        ) {
+            JSObject ret = new JSObject();
+            ret.put("cancelled", true);
+            call.resolve(ret);
+            return;
+        }
+
+        Uri treeUri = result.getData().getData();
+        try {
+            getContext()
+                .getContentResolver()
+                .takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                );
+        } catch (Exception ignored) {
+            // Some document providers do not support persistable permissions
+        }
+
+        String folderName = formatTreeDisplayName(treeUri);
+        JSObject ret = new JSObject();
+        ret.put("cancelled", false);
+        ret.put("treeUri", treeUri.toString());
+        ret.put("folderName", folderName);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void saveFileToFolder(PluginCall call) {
+        String treeUriStr = call.getString("treeUri");
+        String fileName = call.getString("fileName");
+        String dataStr = call.getString("data");
+        String mimeType = call.getString("mimeType", "application/octet-stream");
+        boolean overwrite = Boolean.TRUE.equals(call.getBoolean("overwrite", true));
+
+        if (treeUriStr == null || treeUriStr.isEmpty() || fileName == null || dataStr == null) {
+            call.reject("Missing required parameters");
+            return;
+        }
+
+        new Thread(() -> {
+            try {
+                byte[] bytes = Base64.decode(dataStr, Base64.DEFAULT);
+                Uri treeUri = Uri.parse(treeUriStr);
+                ContentResolver cr = getContext().getContentResolver();
+                String treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
+                Uri parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId);
+
+                Uri targetUri = null;
+                if (overwrite) {
+                    String existingId = findChildDocumentId(cr, treeUri, treeDocId, fileName);
+                    if (existingId != null) {
+                        Uri existingUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, existingId);
+                        try (OutputStream os = cr.openOutputStream(existingUri, "wt")) {
+                            if (os != null) {
+                                os.write(bytes);
+                                os.flush();
+                                targetUri = existingUri;
+                            }
+                        } catch (Exception ignored) {
+                            try {
+                                DocumentsContract.deleteDocument(cr, existingUri);
+                            } catch (Exception ignored2) {
+                                // Ignore delete failure and create a new copy below
+                            }
+                        }
+                    }
+                }
+
+                if (targetUri == null) {
+                    Uri createdUri = DocumentsContract.createDocument(
+                        cr,
+                        parentDocUri,
+                        mimeType != null ? mimeType : "application/octet-stream",
+                        fileName
+                    );
+                    if (createdUri == null) {
+                        call.reject("Unable to create file in selected folder");
+                        return;
+                    }
+                    try (OutputStream os = cr.openOutputStream(createdUri, "w")) {
+                        if (os == null) {
+                            call.reject("Unable to open output stream");
+                            return;
+                        }
+                        os.write(bytes);
+                        os.flush();
+                    }
+                    targetUri = createdUri;
+                }
+
+                JSObject ret = new JSObject();
+                ret.put("saved", true);
+                ret.put("fileName", fileName);
+                ret.put("uri", targetUri.toString());
+                call.resolve(ret);
+            } catch (Exception e) {
+                call.reject("Failed to save file: " + e.getMessage(), e);
             }
         }).start();
     }
@@ -98,6 +222,50 @@ public class FolderPickerPlugin extends Plugin {
                 call.reject("Failed to read file: " + e.getMessage(), e);
             }
         }).start();
+    }
+
+    private static String findChildDocumentId(
+        ContentResolver cr,
+        Uri treeUri,
+        String parentDocId,
+        String targetName
+    ) {
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId);
+        String[] projection = new String[] {
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        };
+        try (Cursor cursor = cr.query(childrenUri, projection, null, null, null)) {
+            if (cursor == null) return null;
+            int idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
+            int nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
+            while (cursor.moveToNext()) {
+                if (idIdx < 0 || nameIdx < 0) continue;
+                String name = cursor.getString(nameIdx);
+                if (targetName.equals(name)) {
+                    return cursor.getString(idIdx);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String formatTreeDisplayName(Uri treeUri) {
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(treeUri);
+            if (docId != null && !docId.isEmpty()) {
+                int colon = docId.indexOf(':');
+                if (colon >= 0) {
+                    String after = docId.substring(colon + 1);
+                    return after.isEmpty() ? "Память устройства" : after;
+                }
+                return docId;
+            }
+        } catch (Exception ignored) {
+            // Fallback to URI last segment
+        }
+        String last = treeUri.getLastPathSegment();
+        return last != null && !last.isEmpty() ? last : treeUri.toString();
     }
 
     private JSArray scanTree(Uri treeUri) {

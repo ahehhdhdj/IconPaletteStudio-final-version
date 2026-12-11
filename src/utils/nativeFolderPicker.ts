@@ -9,6 +9,14 @@ export interface NativeFolderFileEntry {
 
 interface FolderPickerPluginInterface {
   pickFolder(): Promise<{ cancelled: boolean; files: NativeFolderFileEntry[] }>;
+  pickSaveFolder(): Promise<{ cancelled: boolean; treeUri?: string; folderName?: string }>;
+  saveFileToFolder(options: {
+    treeUri: string;
+    fileName: string;
+    data: string;
+    mimeType?: string;
+    overwrite?: boolean;
+  }): Promise<{ saved: boolean; fileName: string; uri: string }>;
   readFileUri(options: { uri: string }): Promise<{ data: string }>;
 }
 
@@ -23,8 +31,29 @@ function base64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+export function blobToBase64Data(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error('Failed to read blob'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+}
+
+export function supportsWebDirectorySavePicker(): boolean {
+  return (
+    !isNativeAndroid() &&
+    typeof window !== 'undefined' &&
+    typeof (window as Window & { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function'
+  );
 }
 
 export async function pickNativeAndroidFolder(
@@ -71,4 +100,29 @@ export async function pickNativeAndroidFolder(
   }
 
   return { cancelled: false, files: out };
+}
+
+export async function pickNativeMtzSaveFolder(): Promise<{
+  cancelled: boolean;
+  treeUri?: string;
+  folderName?: string;
+}> {
+  return FolderPicker.pickSaveFolder();
+}
+
+export async function saveBlobToNativeFolder(
+  treeUri: string,
+  fileName: string,
+  mimeType: string,
+  blob: Blob,
+  overwrite = true
+): Promise<{ fileName: string; uri: string }> {
+  const data = await blobToBase64Data(blob);
+  return FolderPicker.saveFileToFolder({
+    treeUri,
+    fileName,
+    data,
+    mimeType,
+    overwrite,
+  });
 }
