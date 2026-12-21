@@ -982,6 +982,76 @@ body.ui-light .wp-match-dots span {
   }
 }
 
+/* Preset Export / Import modal */
+.transfer-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin-top: 14px;
+  border-radius: 10px;
+  background: var(--panel-2-solid);
+  border: 1px solid var(--border);
+}
+
+.transfer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.transfer-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--panel-2-solid);
+  border: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.transfer-summary-text {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text);
+  min-width: 0;
+  word-break: break-word;
+}
+
+.transfer-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.transfer-textarea {
+  width: 100%;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--panel-2-solid);
+  color: var(--text);
+  word-break: break-all;
+}
+
+.transfer-textarea:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-ring);
+}
+
+.transfer-ok {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
 .status {
   font-size: 12px;
   font-weight: 500;

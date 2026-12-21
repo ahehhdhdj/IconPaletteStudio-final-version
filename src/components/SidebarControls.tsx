@@ -428,6 +428,7 @@ interface SidebarControlsProps {
   onPreviewPrev: () => void;
   onPreviewNext: () => void;
   onOpenWallpaperMatch: () => void;
+  onOpenPresetTransfer: () => void;
 }
 
 export const SidebarControls: React.FC<SidebarControlsProps> = ({
@@ -499,6 +500,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   onPreviewPrev,
   onPreviewNext,
   onOpenWallpaperMatch,
+  onOpenPresetTransfer,
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const [glowAdvOpen, setGlowAdvOpen] = useState(false);
@@ -1159,8 +1161,17 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
         </select>
       </div>
 
-      <div className="card-title" style={{ marginTop: 14 }}>
-        Быстрые пресеты
+      <div className="card-title-row" style={{ marginTop: 14 }}>
+        <div className="card-title" style={{ margin: 0 }}>
+          Быстрые пресеты
+        </div>
+        <button
+          type="button"
+          className="ui-pill"
+          onClick={onOpenPresetTransfer}
+        >
+          Экспорт / Импорт
+        </button>
       </div>
       <div className="presets">
         {PRESETS.map((p) => (

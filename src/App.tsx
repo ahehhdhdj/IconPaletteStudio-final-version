@@ -4,6 +4,7 @@ import { BatchPhotoModal } from './components/BatchPhotoModal';
 import { CompareModal } from './components/CompareModal';
 import { Header } from './components/Header';
 import { IconGridPanel } from './components/IconGridPanel';
+import { PresetTransferModal } from './components/PresetTransferModal';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SidebarControls } from './components/SidebarControls';
 import { WallpaperPaletteModal } from './components/WallpaperPaletteModal';
@@ -50,6 +51,11 @@ import {
   uniqueExportName,
   type CustomIconOptions,
 } from './utils/recolorEngine';
+import {
+  PRESET_TRANSFER_FORMAT,
+  PRESET_TRANSFER_VERSION,
+  type PresetTransferPayload,
+} from './utils/presetTransfer';
 import { applyUiThemeToDocument, resolveIsLightTheme } from './utils/themePresets';
 import { loadWallpaperBlob, saveWallpaperBlob } from './utils/wallpaperStore';
 import {
@@ -244,6 +250,7 @@ export function App() {
 
   const [batchPhotoOpen, setBatchPhotoOpen] = useState(false);
   const [wallpaperMatchOpen, setWallpaperMatchOpen] = useState(false);
+  const [presetTransferOpen, setPresetTransferOpen] = useState(false);
   const [batchPhotoImg, setBatchPhotoImg] = useState<HTMLImageElement | null>(null);
   const batchPhotoUrlRef = useRef<string | null>(null);
   const [batchPhotoFileName, setBatchPhotoFileName] = useState('');
@@ -652,6 +659,72 @@ export function App() {
       }
     } else if (applyToAll && itemsRef.current.length > 0) {
       runRecolor(itemsRef.current, buildSpec({ bgHex: nBg, fgHex: nFg }), false, true);
+    }
+  };
+
+  const handleImportTransferPayload = (
+    payload: PresetTransferPayload,
+    applyToAll: boolean
+  ) => {
+    setMode(payload.mode);
+    setPolarity(payload.polarity);
+    setShadow(payload.shadow);
+
+    const nBg = normalizeHex(payload.bg) || payload.bg;
+    const nFg = normalizeHex(payload.fg) || payload.fg;
+    const nGlow = normalizeHex(payload.glow.color) || payload.glow.color;
+    const nSecond = normalizeHex(payload.glow.secondColor) || payload.glow.secondColor;
+
+    setBgHex(nBg);
+    setBgText(nBg);
+    setFgHex(nFg);
+    setFgText(nFg);
+    setGlowEnabled(payload.glow.enabled);
+    setGlowColorHex(nGlow);
+    setGlowColorText(nGlow);
+    setGlowPosition(payload.glow.position);
+    setGlowIntensity(payload.glow.intensity);
+    setGlowRadius(payload.glow.radius);
+    setSymbolGlow(payload.glow.symbolGlow);
+    setRimGlow(payload.glow.rimGlow);
+    setGlowUseSecondColor(payload.glow.useSecondColor);
+    setGlowSecondColorHex(nSecond);
+    setGlowSecondColorText(nSecond);
+    setGlowSoftness(payload.glow.softness);
+    setGlowCenterFill(payload.glow.centerFill);
+    setGlowOffsetX(payload.glow.offsetX);
+    setGlowOffsetY(payload.glow.offsetY);
+    setGlowRimThickness(payload.glow.rimThickness);
+    setGlowCoreBoost(payload.glow.coreBoost);
+    setGlowBlend(payload.glow.blend);
+
+    if (applyToAll && itemsRef.current.length > 0) {
+      const nextSpec = buildSpec({
+        bgHex: nBg,
+        fgHex: nFg,
+        mode: payload.mode,
+        polarity: payload.polarity,
+        shadow: payload.shadow,
+        glowEnabled: payload.glow.enabled,
+        glowColorHex: nGlow,
+        glowPosition: payload.glow.position,
+        glowIntensity: payload.glow.intensity,
+        glowRadius: payload.glow.radius,
+        symbolGlow: payload.glow.symbolGlow,
+        rimGlow: payload.glow.rimGlow,
+        glowUseSecondColor: payload.glow.useSecondColor,
+        glowSecondColorHex: nSecond,
+        glowSoftness: payload.glow.softness,
+        glowCenterFill: payload.glow.centerFill,
+        glowOffsetX: payload.glow.offsetX,
+        glowOffsetY: payload.glow.offsetY,
+        glowRimThickness: payload.glow.rimThickness,
+        glowCoreBoost: payload.glow.coreBoost,
+        glowBlend: payload.glow.blend,
+      });
+      runRecolor(itemsRef.current, nextSpec, false, true);
+    } else {
+      setStatusText('Настройки импортированы в предпросмотр');
     }
   };
 
@@ -1245,6 +1318,7 @@ export function App() {
               setPreviewIndex((i) => (i + 1) % items.length);
             }}
             onOpenWallpaperMatch={() => setWallpaperMatchOpen(true)}
+            onOpenPresetTransfer={() => setPresetTransferOpen(true)}
           />
 
           <IconGridPanel
@@ -1323,6 +1397,41 @@ export function App() {
         }}
         onSetAsAppWallpaper={handleUploadWallpaper}
         onClose={() => setWallpaperMatchOpen(false)}
+      />
+
+      <PresetTransferModal
+        open={presetTransferOpen}
+        currentPayload={{
+          format: PRESET_TRANSFER_FORMAT,
+          version: PRESET_TRANSFER_VERSION,
+          bg: normalizeHex(bgHex) || bgHex,
+          fg: normalizeHex(fgHex) || fgHex,
+          mode,
+          polarity,
+          shadow,
+          glow: {
+            enabled: glowEnabled,
+            color: normalizeHex(glowColorHex) || glowColorHex,
+            position: glowPosition,
+            intensity: glowIntensity,
+            radius: glowRadius,
+            symbolGlow,
+            rimGlow,
+            useSecondColor: glowUseSecondColor,
+            secondColor: normalizeHex(glowSecondColorHex) || glowSecondColorHex,
+            softness: glowSoftness,
+            centerFill: glowCenterFill,
+            offsetX: glowOffsetX,
+            offsetY: glowOffsetY,
+            rimThickness: glowRimThickness,
+            coreBoost: glowCoreBoost,
+            blend: glowBlend,
+          },
+        }}
+        totalIcons={items.length}
+        onImportToPreview={(payload) => handleImportTransferPayload(payload, false)}
+        onImportToAll={(payload) => handleImportTransferPayload(payload, true)}
+        onClose={() => setPresetTransferOpen(false)}
       />
     </>
   );
