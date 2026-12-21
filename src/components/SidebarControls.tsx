@@ -87,6 +87,226 @@ const PRESETS: PresetPalette[] = [
     },
   },
   {
+    label: 'Кибер (циан + роза)',
+    bg: '#080a16',
+    fg: '#f2f7ff',
+    glow: {
+      enabled: true,
+      color: '#06b6d4',
+      useSecondColor: true,
+      secondColor: '#f43f5e',
+      position: 'sides',
+      intensity: 82,
+      radius: 92,
+      symbolGlow: 20,
+      rimGlow: 24,
+      softness: 68,
+      blend: 'add',
+      rimThickness: 30,
+      coreBoost: 45,
+      offsetX: 0,
+      offsetY: 0,
+    },
+  },
+  {
+    label: 'Закат (янтарь + роза)',
+    bg: '#160b10',
+    fg: '#fff3eb',
+    glow: {
+      enabled: true,
+      color: '#f59e0b',
+      useSecondColor: true,
+      secondColor: '#e11d48',
+      position: 'top-bottom',
+      intensity: 86,
+      radius: 96,
+      symbolGlow: 18,
+      rimGlow: 20,
+      softness: 76,
+      blend: 'screen',
+      rimThickness: 34,
+      coreBoost: 48,
+      offsetX: 0,
+      offsetY: 0,
+    },
+  },
+  {
+    label: 'Аврора (мята + индиго)',
+    bg: '#081314',
+    fg: '#ecfffb',
+    glow: {
+      enabled: true,
+      color: '#10b981',
+      useSecondColor: true,
+      secondColor: '#6366f1',
+      position: 'corners',
+      intensity: 82,
+      radius: 100,
+      symbolGlow: 18,
+      rimGlow: 18,
+      softness: 80,
+      blend: 'screen',
+      rimThickness: 36,
+      coreBoost: 38,
+      offsetX: 0,
+      offsetY: 0,
+    },
+  },
+  {
+    label: 'Лёд и пламя',
+    bg: '#0c0e14',
+    fg: '#f6f8fc',
+    glow: {
+      enabled: true,
+      color: '#38bdf8',
+      useSecondColor: true,
+      secondColor: '#f97316',
+      position: 'sides',
+      intensity: 88,
+      radius: 90,
+      symbolGlow: 16,
+      rimGlow: 22,
+      softness: 70,
+      blend: 'screen',
+      rimThickness: 32,
+      coreBoost: 46,
+      offsetX: 0,
+      offsetY: 0,
+    },
+  },
+  {
+    label: 'Нефрит + лайм',
+    bg: '#07140f',
+    fg: '#f0fdf4',
+    glow: {
+      enabled: true,
+      color: '#059669',
+      useSecondColor: true,
+      secondColor: '#a3e635',
+      position: 'bottom',
+      intensity: 86,
+      radius: 92,
+      symbolGlow: 20,
+      rimGlow: 18,
+      softness: 72,
+      blend: 'screen',
+      rimThickness: 32,
+      coreBoost: 42,
+      offsetX: 0,
+      offsetY: 0,
+    },
+  },
+  {
+    label: 'Рамка (синий + фиолет)',
+    bg: '#090915',
+    fg: '#f1f3ff',
+    glow: {
+      enabled: true,
+      color: '#3b82f6',
+      useSecondColor: true,
+      secondColor: '#a855f7',
+      position: 'rim',
+      intensity: 78,
+      radius: 98,
+      symbolGlow: 14,
+      rimGlow: 42,
+      softness: 68,
+      blend: 'screen',
+      rimThickness: 40,
+      coreBoost: 36,
+      offsetX: 0,
+      offsetY: 0,
+    },
+  },
+  {
+    label: 'Рубин + золото',
+    bg: '#160809',
+    fg: '#fff8ec',
+    glow: {
+      enabled: true,
+      color: '#dc2626',
+      useSecondColor: true,
+      secondColor: '#eab308',
+      position: 'top-bottom',
+      intensity: 84,
+      radius: 94,
+      symbolGlow: 16,
+      rimGlow: 22,
+      softness: 74,
+      blend: 'screen',
+      rimThickness: 30,
+      coreBoost: 44,
+      offsetX: 0,
+      offsetY: 0,
+    },
+  },
+  {
+    label: 'Лаванда + персик',
+    bg: '#120e1a',
+    fg: '#faf5ff',
+    glow: {
+      enabled: true,
+      color: '#a78bfa',
+      useSecondColor: true,
+      secondColor: '#fb923c',
+      position: 'corners',
+      intensity: 78,
+      radius: 105,
+      symbolGlow: 15,
+      rimGlow: 16,
+      softness: 82,
+      blend: 'normal',
+      rimThickness: 36,
+      coreBoost: 30,
+      offsetX: 0,
+      offsetY: 0,
+    },
+  },
+  {
+    label: 'Океан (градиент)',
+    bg: '#060f1d',
+    fg: '#eef8ff',
+    glow: {
+      enabled: true,
+      color: '#0ea5e9',
+      useSecondColor: true,
+      secondColor: '#1d4ed8',
+      position: 'bottom',
+      intensity: 90,
+      radius: 94,
+      symbolGlow: 20,
+      rimGlow: 20,
+      softness: 76,
+      blend: 'screen',
+      rimThickness: 34,
+      coreBoost: 46,
+      offsetX: 0,
+      offsetY: 0,
+    },
+  },
+  {
+    label: 'Светлый опал',
+    bg: '#eef2f8',
+    fg: '#1e2436',
+    glow: {
+      enabled: true,
+      color: '#38bdf8',
+      useSecondColor: true,
+      secondColor: '#f472b6',
+      position: 'sides',
+      intensity: 56,
+      radius: 102,
+      symbolGlow: 10,
+      rimGlow: 20,
+      softness: 82,
+      blend: 'normal',
+      rimThickness: 36,
+      coreBoost: 10,
+      offsetX: 0,
+      offsetY: 0,
+    },
+  },
+  {
     label: 'Фиолет + Лаванда',
     bg: '#463371',
     fg: '#cebdfb',
@@ -107,6 +327,26 @@ const PRESETS: PresetPalette[] = [
     fg: '#ffb3d1',
   },
 ];
+
+function presetSwatchBackground(p: PresetPalette): string {
+  const g = p.glow;
+  if (!g?.enabled) {
+    return `linear-gradient(135deg, ${p.bg} 50%, ${p.fg} 50%)`;
+  }
+  if (g.useSecondColor && g.secondColor) {
+    if (g.position === 'top-bottom') {
+      return `linear-gradient(180deg, ${g.color} 0%, ${p.bg} 50%, ${g.secondColor} 100%)`;
+    }
+    if (g.position === 'corners') {
+      return `linear-gradient(135deg, ${g.color} 0%, ${p.bg} 48%, ${g.secondColor} 100%)`;
+    }
+    if (g.position === 'rim') {
+      return `radial-gradient(circle, ${p.bg} 34%, transparent 72%), linear-gradient(90deg, ${g.color}, ${g.secondColor})`;
+    }
+    return `linear-gradient(90deg, ${g.color} 0%, ${p.bg} 48%, ${g.secondColor} 100%)`;
+  }
+  return `radial-gradient(circle at 50% 85%, ${g.color} 0%, ${p.bg} 72%), ${p.fg}`;
+}
 
 const QUICK_GLOW_POSITIONS: Array<{ id: GlowPosition; label: string }> = [
   { id: 'bottom', label: 'Снизу' },
@@ -151,6 +391,8 @@ interface SidebarControlsProps {
   onGlowSecondColorTextChange: (text: string) => void;
   glowSoftness: number;
   onGlowSoftnessChange: (val: number) => void;
+  glowCenterFill: number;
+  onGlowCenterFillChange: (val: number) => void;
   glowOffsetX: number;
   onGlowOffsetXChange: (val: number) => void;
   glowOffsetY: number;
@@ -212,6 +454,8 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   onGlowSecondColorTextChange,
   glowSoftness,
   onGlowSoftnessChange,
+  glowCenterFill,
+  onGlowCenterFillChange,
   glowOffsetX,
   onGlowOffsetXChange,
   glowOffsetY,
@@ -635,6 +879,20 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
 
                 <div className="glow-slider-row">
                   <div className="glow-slider-head">
+                    <span>Заполнение центра</span>
+                    <span className="glow-slider-val">{glowCenterFill}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={glowCenterFill}
+                    onChange={(e) => onGlowCenterFillChange(Number(e.target.value))}
+                  />
+                </div>
+
+                <div className="glow-slider-row">
+                  <div className="glow-slider-head">
                     <span>Яркость центра (буст)</span>
                     <span className="glow-slider-val">{glowCoreBoost}%</span>
                   </div>
@@ -759,13 +1017,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
           >
             <span
               className="swatch"
-              style={{
-                background: p.glow?.enabled
-                  ? p.glow.useSecondColor && p.glow.secondColor
-                    ? `linear-gradient(90deg, ${p.glow.color} 0%, ${p.bg} 48%, ${p.glow.secondColor} 100%)`
-                    : `radial-gradient(circle at 50% 85%, ${p.glow.color} 0%, ${p.bg} 72%), ${p.fg}`
-                  : `linear-gradient(135deg, ${p.bg} 50%, ${p.fg} 50%)`,
-              }}
+              style={{ background: presetSwatchBackground(p) }}
             />
             {p.label}
           </button>

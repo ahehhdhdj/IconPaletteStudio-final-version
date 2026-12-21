@@ -241,7 +241,7 @@ export function makePaletteSpecKey(paletteSpec: PaletteSpec): string {
     g.useSecondColor && g.secondColor
       ? `1:${g.secondColor[0]},${g.secondColor[1]},${g.secondColor[2]}`
       : '0';
-  return `${paletteSpec.dstBg[0]},${paletteSpec.dstBg[1]},${paletteSpec.dstBg[2]}|${paletteSpec.dstFg[0]},${paletteSpec.dstFg[1]},${paletteSpec.dstFg[2]}|${paletteSpec.mode}|${paletteSpec.invert ? 1 : 0}|${paletteSpec.shadow}|${g.enabled ? 1 : 0}|${g.color[0]},${g.color[1]},${g.color[2]}|${g.position}|${g.intensity}|${g.radius}|${g.symbolGlow}|${g.rimGlow}|${g2}|${g.softness ?? 69}|${g.offsetX ?? 0}|${g.offsetY ?? 0}|${g.rimThickness ?? 36}|${g.coreBoost ?? 50}|${g.blend ?? 'normal'}`;
+  return `${paletteSpec.dstBg[0]},${paletteSpec.dstBg[1]},${paletteSpec.dstBg[2]}|${paletteSpec.dstFg[0]},${paletteSpec.dstFg[1]},${paletteSpec.dstFg[2]}|${paletteSpec.mode}|${paletteSpec.invert ? 1 : 0}|${paletteSpec.shadow}|${g.enabled ? 1 : 0}|${g.color[0]},${g.color[1]},${g.color[2]}|${g.position}|${g.intensity}|${g.radius}|${g.symbolGlow}|${g.rimGlow}|${g2}|${g.softness ?? 69}|${g.centerFill ?? 0}|${g.offsetX ?? 0}|${g.offsetY ?? 0}|${g.rimThickness ?? 36}|${g.coreBoost ?? 50}|${g.blend ?? 'normal'}`;
 }
 
 export function isItemUpToDate(item: IconItem, specKey: string): boolean {
@@ -807,6 +807,7 @@ export function recolorItemPixels(
     const fgB = paletteSpec.dstFg[2];
 
     const softness = Math.max(15, Math.min(100, glow.softness ?? 69));
+    const centerFill = Math.max(0, Math.min(1, (glow.centerFill ?? 0) / 100));
     const negK = -(1.2 + (1 - softness / 100) * 4.2);
     const ox = (glow.offsetX ?? 0) / 100;
     const oy = (glow.offsetY ?? 0) / 100;
@@ -900,7 +901,8 @@ export function recolorItemPixels(
           const eR = Math.exp(dxR * dxR * kX);
           _colFalloffX[x] = eL > eR ? eL : eR;
           if (useSecond) {
-            _colMixX[x] = eR / (eL + eR + 1e-6);
+            const denom = eL + eR;
+            _colMixX[x] = denom > 1e-12 ? eR / denom : nx <= 0 ? 0 : nx >= 1 ? 1 : nx;
           }
         }
         for (let y = 0; y < h; y++) {
@@ -932,7 +934,8 @@ export function recolorItemPixels(
           const eB = Math.exp(dyB * dyB * kY);
           _rowFalloffY[y] = eT > eB ? eT : eB;
           if (useSecond) {
-            _rowMixY[y] = eB / (eT + eB + 1e-6);
+            const denom = eT + eB;
+            _rowMixY[y] = denom > 1e-12 ? eB / denom : ny <= 0 ? 0 : ny >= 1 ? 1 : ny;
           }
         }
       } else if (isCornersMode) {
@@ -1060,7 +1063,7 @@ export function recolorItemPixels(
       const rowFalloffY2 = useTile && isCornersMode ? _rowFalloffY2[y] : 0;
       const rowScaledTile = rowFalloffY * tileStrength;
       const rowHasTile =
-        isRimMode || isCornersMode ? useTile : rowScaledTile > 0.002;
+        centerFill > 0 ? useTile : isRimMode || isCornersMode ? useTile : rowScaledTile > 0.002;
       const rowHasBoost =
         rowHasTile && !isRimMode && !isCornersMode && boostScale > 0 && rowScaledTile > 0.015;
       const dyC = isRimMode ? ((y - tb.minY) * invSpanY - (0.5 + oy)) * 2 : 0;
@@ -1139,24 +1142,36 @@ export function recolorItemPixels(
 
         if (rowHasTile && fgByte < 254) {
           let fx = 0;
-          let scaled = 0;
+          let rawF = 0;
           if (radialLut) {
             const r2 = (_colDx2[x] + dyC2) * invRadialMax2;
             const ri = r2 >= 1 ? 511 : (r2 * 511) | 0;
             fx = radialLut[ri];
-            scaled = tileStrength * fx;
+            rawF = fx;
           } else if (isCornersMode) {
             const e1 = _colFalloffX[x] * rowFalloffY;
             const e2 = _colFalloffX2[x] * rowFalloffY2;
             fx = e1 > e2 ? e1 : e2;
-            scaled = tileStrength * fx;
+            rawF = fx;
             if (useSecond) {
-              mixT = e2 / (e1 + e2 + 1e-6);
+              const denom = e1 + e2;
+              if (denom > 1e-12) {
+                mixT = e2 / denom;
+              } else {
+                const nx = (x - tb.minX) * invSpanX;
+                const ny = (y - tb.minY) * invSpanY;
+                const d1 = (nx - (0.08 + ox)) * (nx - (0.08 + ox)) + (ny - (0.08 + oy)) * (ny - (0.08 + oy));
+                const d2 = (nx - (0.92 + ox)) * (nx - (0.92 + ox)) + (ny - (0.92 + oy)) * (ny - (0.92 + oy));
+                const sumD = d1 + d2;
+                mixT = sumD > 1e-6 ? d1 / sumD : 0.5;
+              }
             }
           } else {
             fx = _colFalloffX[x];
-            scaled = rowScaledTile * fx;
+            rawF = rowFalloffY * fx;
           }
+          const effF = centerFill > 0 ? centerFill + (1 - centerFill) * rawF : rawF;
+          const scaled = tileStrength * effF;
           const amt = (scaled < 1 ? scaled : 1) * bgMask;
           if (amt > 0.002) {
             r = basePx & 0xff;

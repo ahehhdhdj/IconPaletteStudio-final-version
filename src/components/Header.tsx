@@ -26,13 +26,13 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header>
       <div className="header-inner">
-        <div>
+        <div className="header-brand">
           <h1>Студия перекраски иконок</h1>
           <div className="sub">
             Локальная перекраска PNG, ZIP и MTZ с сохранением полутонов и альфа-канала
           </div>
         </div>
-        <div className="btn-row">
+        <div className="btn-row header-actions">
           <button
             type="button"
             className="file-btn"

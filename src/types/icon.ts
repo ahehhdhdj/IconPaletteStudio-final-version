@@ -91,6 +91,7 @@ export interface GlowSpec {
   useSecondColor?: boolean;
   secondColor?: [number, number, number];
   softness?: number; // 15..100
+  centerFill?: number; // 0..100
   offsetX?: number; // -50..50
   offsetY?: number; // -50..50
   rimThickness?: number; // 15..100
@@ -162,6 +163,7 @@ export interface PresetPalette {
     useSecondColor?: boolean;
     secondColor?: string;
     softness?: number;
+    centerFill?: number;
     offsetX?: number;
     offsetY?: number;
     rimThickness?: number;

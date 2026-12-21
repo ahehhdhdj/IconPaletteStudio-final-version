@@ -194,6 +194,7 @@ export function App() {
   const [glowSecondColorHex, setGlowSecondColorHex] = useState('#06b6d4');
   const [glowSecondColorText, setGlowSecondColorText] = useState('#06b6d4');
   const [glowSoftness, setGlowSoftness] = useState(69);
+  const [glowCenterFill, setGlowCenterFill] = useState(0);
   const [glowOffsetX, setGlowOffsetX] = useState(0);
   const [glowOffsetY, setGlowOffsetY] = useState(0);
   const [glowRimThickness, setGlowRimThickness] = useState(36);
@@ -308,6 +309,7 @@ export function App() {
       glowUseSecondColor?: boolean;
       glowSecondColorHex?: string;
       glowSoftness?: number;
+      glowCenterFill?: number;
       glowOffsetX?: number;
       glowOffsetY?: number;
       glowRimThickness?: number;
@@ -330,6 +332,7 @@ export function App() {
         useSecondColor: overrides?.glowUseSecondColor ?? glowUseSecondColor,
         secondColor: hexToRgb(overrides?.glowSecondColorHex ?? glowSecondColorHex),
         softness: overrides?.glowSoftness ?? glowSoftness,
+        centerFill: overrides?.glowCenterFill ?? glowCenterFill,
         offsetX: overrides?.glowOffsetX ?? glowOffsetX,
         offsetY: overrides?.glowOffsetY ?? glowOffsetY,
         rimThickness: overrides?.glowRimThickness ?? glowRimThickness,
@@ -353,6 +356,7 @@ export function App() {
       glowUseSecondColor,
       glowSecondColorHex,
       glowSoftness,
+      glowCenterFill,
       glowOffsetX,
       glowOffsetY,
       glowRimThickness,
@@ -593,6 +597,11 @@ export function App() {
     scheduleRecolor(buildSpec({ glowSoftness: val }));
   };
 
+  const handleGlowCenterFillChange = (val: number) => {
+    setGlowCenterFill(val);
+    scheduleRecolor(buildSpec({ glowCenterFill: val }));
+  };
+
   const handleGlowOffsetXChange = (val: number) => {
     setGlowOffsetX(val);
     scheduleRecolor(buildSpec({ glowOffsetX: val }));
@@ -620,6 +629,7 @@ export function App() {
 
   const handleResetGlowAdvanced = () => {
     setGlowSoftness(69);
+    setGlowCenterFill(0);
     setGlowOffsetX(0);
     setGlowOffsetY(0);
     setGlowRimThickness(36);
@@ -629,6 +639,7 @@ export function App() {
       itemsRef.current,
       buildSpec({
         glowSoftness: 69,
+        glowCenterFill: 0,
         glowOffsetX: 0,
         glowOffsetY: 0,
         glowRimThickness: 36,
@@ -660,6 +671,7 @@ export function App() {
         (preset.glow.secondColor && normalizeHex(preset.glow.secondColor)) ||
         glowSecondColorHex;
       const nextSoftness = preset.glow.softness ?? 69;
+      const nextCenterFill = preset.glow.centerFill ?? 0;
       const nextOx = preset.glow.offsetX ?? 0;
       const nextOy = preset.glow.offsetY ?? 0;
       const nextRimThick = preset.glow.rimThickness ?? 36;
@@ -678,6 +690,7 @@ export function App() {
       setGlowSecondColorHex(nextSecondHex);
       setGlowSecondColorText(nextSecondHex);
       setGlowSoftness(nextSoftness);
+      setGlowCenterFill(nextCenterFill);
       setGlowOffsetX(nextOx);
       setGlowOffsetY(nextOy);
       setGlowRimThickness(nextRimThick);
@@ -698,6 +711,7 @@ export function App() {
           glowUseSecondColor: nextUseSecond,
           glowSecondColorHex: nextSecondHex,
           glowSoftness: nextSoftness,
+          glowCenterFill: nextCenterFill,
           glowOffsetX: nextOx,
           glowOffsetY: nextOy,
           glowRimThickness: nextRimThick,
@@ -1258,6 +1272,8 @@ export function App() {
             onGlowSecondColorTextChange={handleGlowSecondColorTextChange}
             glowSoftness={glowSoftness}
             onGlowSoftnessChange={handleGlowSoftnessChange}
+            glowCenterFill={glowCenterFill}
+            onGlowCenterFillChange={handleGlowCenterFillChange}
             glowOffsetX={glowOffsetX}
             onGlowOffsetXChange={handleGlowOffsetXChange}
             glowOffsetY={glowOffsetY}
