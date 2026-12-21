@@ -25,6 +25,7 @@ interface SettingsPanelProps {
   wallpaperUrl: string | null;
   onUploadWallpaper: (file: File) => void;
   onClearWallpaper: () => void;
+  onOpenWallpaperMatch: () => void;
   hasIcons: boolean;
   iconCount: number;
   statusText: string;
@@ -60,6 +61,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   wallpaperUrl,
   onUploadWallpaper,
   onClearWallpaper,
+  onOpenWallpaperMatch,
   hasIcons,
   iconCount,
   statusText,
@@ -248,9 +250,14 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 }}
               />
               {wallpaperUrl && (
-                <button type="button" className="danger-btn" onClick={onClearWallpaper}>
-                  Убрать обои
-                </button>
+                <>
+                  <button type="button" onClick={onOpenWallpaperMatch}>
+                    Подстроить иконки
+                  </button>
+                  <button type="button" className="danger-btn" onClick={onClearWallpaper}>
+                    Убрать обои
+                  </button>
+                </>
               )}
             </div>
           </div>

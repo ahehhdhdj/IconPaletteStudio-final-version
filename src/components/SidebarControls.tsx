@@ -427,6 +427,7 @@ interface SidebarControlsProps {
   hasUnappliedChanges: boolean;
   onPreviewPrev: () => void;
   onPreviewNext: () => void;
+  onOpenWallpaperMatch: () => void;
 }
 
 export const SidebarControls: React.FC<SidebarControlsProps> = ({
@@ -497,6 +498,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   hasUnappliedChanges,
   onPreviewPrev,
   onPreviewNext,
+  onOpenWallpaperMatch,
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const [glowAdvOpen, setGlowAdvOpen] = useState(false);
@@ -759,7 +761,18 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
         </div>
       </div>
 
-      <div className="card-title">Целевая палитра</div>
+      <div className="card-title-row">
+        <div className="card-title" style={{ margin: 0 }}>
+          Целевая палитра
+        </div>
+        <button
+          type="button"
+          className="ui-pill"
+          onClick={onOpenWallpaperMatch}
+        >
+          Под обои
+        </button>
+      </div>
 
       <div className="color-box">
         <div className="color-top">

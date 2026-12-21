@@ -6,6 +6,7 @@ import { Header } from './components/Header';
 import { IconGridPanel } from './components/IconGridPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SidebarControls } from './components/SidebarControls';
+import { WallpaperPaletteModal } from './components/WallpaperPaletteModal';
 import type {
   AppTab,
   GlowBlendMode,
@@ -242,6 +243,7 @@ export function App() {
   const wallpaperUrlRef = useRef<string | null>(null);
 
   const [batchPhotoOpen, setBatchPhotoOpen] = useState(false);
+  const [wallpaperMatchOpen, setWallpaperMatchOpen] = useState(false);
   const [batchPhotoImg, setBatchPhotoImg] = useState<HTMLImageElement | null>(null);
   const batchPhotoUrlRef = useRef<string | null>(null);
   const [batchPhotoFileName, setBatchPhotoFileName] = useState('');
@@ -579,7 +581,7 @@ export function App() {
     setGlowBlend('normal');
   };
 
-  const handleApplyPreset = (preset: PresetPalette) => {
+  const handleApplyPreset = (preset: PresetPalette, applyToAll = false) => {
     const nBg = normalizeHex(preset.bg) || preset.bg;
     const nFg = normalizeHex(preset.fg) || preset.fg;
     setBgHex(nBg);
@@ -624,6 +626,32 @@ export function App() {
       setGlowRimThickness(nextRimThick);
       setGlowCoreBoost(nextCoreBoost);
       setGlowBlend(nextBlend);
+
+      if (applyToAll && itemsRef.current.length > 0) {
+        const nextSpec = buildSpec({
+          bgHex: nBg,
+          fgHex: nFg,
+          glowEnabled: preset.glow.enabled,
+          glowColorHex: nGlow,
+          glowPosition: nextPos,
+          glowIntensity: nextInt,
+          glowRadius: nextRad,
+          symbolGlow: nextSym,
+          rimGlow: nextRim,
+          glowUseSecondColor: nextUseSecond,
+          glowSecondColorHex: nextSecondHex,
+          glowSoftness: nextSoftness,
+          glowCenterFill: nextCenterFill,
+          glowOffsetX: nextOx,
+          glowOffsetY: nextOy,
+          glowRimThickness: nextRimThick,
+          glowCoreBoost: nextCoreBoost,
+          glowBlend: nextBlend,
+        });
+        runRecolor(itemsRef.current, nextSpec, false, true);
+      }
+    } else if (applyToAll && itemsRef.current.length > 0) {
+      runRecolor(itemsRef.current, buildSpec({ bgHex: nBg, fgHex: nFg }), false, true);
     }
   };
 
@@ -1135,6 +1163,7 @@ export function App() {
           wallpaperUrl={wallpaperUrl}
           onUploadWallpaper={handleUploadWallpaper}
           onClearWallpaper={handleClearWallpaper}
+          onOpenWallpaperMatch={() => setWallpaperMatchOpen(true)}
           hasIcons={items.length > 0}
           iconCount={items.length}
           statusText={statusText}
@@ -1215,6 +1244,7 @@ export function App() {
               if (!items.length) return;
               setPreviewIndex((i) => (i + 1) % items.length);
             }}
+            onOpenWallpaperMatch={() => setWallpaperMatchOpen(true)}
           />
 
           <IconGridPanel
@@ -1274,6 +1304,25 @@ export function App() {
         onApplyAll={handleApplyBatchPhoto}
         onResetAll={handleResetAllIcons}
         onClose={() => setBatchPhotoOpen(false)}
+      />
+
+      <WallpaperPaletteModal
+        open={wallpaperMatchOpen}
+        appWallpaperUrl={wallpaperUrl}
+        previewItem={previewItem}
+        totalIcons={items.length}
+        shape={uiPrefs.shape}
+        gridClass={gridClass}
+        mode={mode}
+        polarity={polarity}
+        shadow={shadow}
+        onApplyPresetToPreview={(preset) => handleApplyPreset(preset, false)}
+        onApplyPresetToAll={(preset) => {
+          handleApplyPreset(preset, true);
+          setActiveTab('studio');
+        }}
+        onSetAsAppWallpaper={handleUploadWallpaper}
+        onClose={() => setWallpaperMatchOpen(false)}
       />
     </>
   );

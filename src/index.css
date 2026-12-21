@@ -283,6 +283,15 @@ select {
   color: var(--text);
 }
 
+.card-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 10px;
+  min-width: 0;
+}
+
 .dropzone {
   border: 1px dashed var(--border-strong);
   border-radius: 14px;
@@ -577,6 +586,10 @@ body.ui-light .swatch {
   max-width: 600px;
 }
 
+.modal-box-xl {
+  max-width: 720px;
+}
+
 .modal.open .modal-box {
   transform: translateY(0) scale(1);
   opacity: 1;
@@ -749,6 +762,223 @@ body.ui-light .swatch {
 @media (max-width: 560px) {
   .batch-mode-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Wallpaper Palette Matcher modal */
+.wp-match-source {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.wp-match-error {
+  font-size: 12px;
+  color: #f43f5e;
+  font-weight: 600;
+}
+
+.wp-match-palette-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--panel-2-solid);
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+
+.wp-match-mini-img {
+  width: 48px;
+  height: 48px;
+  border-radius: 9px;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.wp-match-palette-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+
+.wp-match-swatches {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.wp-match-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  flex-shrink: 0;
+}
+
+body.ui-light .wp-match-swatch {
+  border-color: rgba(15, 22, 42, 0.16);
+}
+
+.wp-match-shuffle-btn {
+  flex-shrink: 0;
+  padding: 7px 11px;
+  font-size: 12px;
+}
+
+.wp-match-empty {
+  margin-top: 14px;
+  padding: 26px 16px;
+  border-radius: 12px;
+  border: 1px dashed var(--border-strong);
+  background: var(--panel-2-solid);
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  line-height: 1.5;
+}
+
+.wp-match-filter-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  margin-top: 14px;
+  border-radius: 10px;
+  background: var(--panel-2-solid);
+  border: 1px solid var(--border);
+}
+
+.wp-match-filter-bar .seg-btn {
+  min-height: 36px;
+  padding: 6px 6px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wp-match-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.wp-match-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  padding: 12px 8px 10px;
+  border-radius: 14px;
+  background: var(--panel-2-solid);
+  border: 1px solid var(--border);
+  white-space: normal;
+  min-width: 0;
+  width: 100%;
+}
+
+.wp-match-card.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-ring);
+}
+
+.wp-match-thumb-wrap {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  margin-bottom: 4px;
+}
+
+.wp-match-frame {
+  width: 68px;
+  height: 68px;
+  margin: 0;
+  border: 1px solid var(--border);
+}
+
+.wp-match-canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.wp-match-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wp-match-card-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wp-match-card-sub {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--muted);
+  line-height: 1.25;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wp-match-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.wp-match-dots span {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+}
+
+body.ui-light .wp-match-dots span {
+  border-color: rgba(15, 22, 42, 0.16);
+}
+
+.wp-match-footer {
+  justify-content: space-between;
+  margin-top: 16px;
+}
+
+@media (max-width: 600px) {
+  .wp-match-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wp-match-filter-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wp-match-palette-row {
+    flex-wrap: wrap;
+  }
+  .wp-match-shuffle-btn {
+    width: 100%;
+    justify-content: center;
   }
 }
 
