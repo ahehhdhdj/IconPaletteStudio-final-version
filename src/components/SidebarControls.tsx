@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type {
+  GlowBlendMode,
   GlowPosition,
   PolarityMode,
   PresetPalette,
@@ -42,6 +43,50 @@ const PRESETS: PresetPalette[] = [
     },
   },
   {
+    label: 'По бокам (дуэт)',
+    bg: '#090d1e',
+    fg: '#f0f7ff',
+    glow: {
+      enabled: true,
+      color: '#2563eb',
+      useSecondColor: true,
+      secondColor: '#06b6d4',
+      position: 'sides',
+      intensity: 85,
+      radius: 90,
+      symbolGlow: 16,
+      rimGlow: 22,
+      softness: 70,
+      blend: 'screen',
+      rimThickness: 32,
+      coreBoost: 45,
+      offsetX: 0,
+      offsetY: 0,
+    },
+  },
+  {
+    label: 'Углы (розовый + фиолет)',
+    bg: '#140b1d',
+    fg: '#faf2ff',
+    glow: {
+      enabled: true,
+      color: '#8b5cf6',
+      useSecondColor: true,
+      secondColor: '#ec4899',
+      position: 'corners',
+      intensity: 80,
+      radius: 95,
+      symbolGlow: 18,
+      rimGlow: 16,
+      softness: 74,
+      blend: 'screen',
+      rimThickness: 34,
+      coreBoost: 40,
+      offsetX: 0,
+      offsetY: 0,
+    },
+  },
+  {
     label: 'Фиолет + Лаванда',
     bg: '#463371',
     fg: '#cebdfb',
@@ -61,6 +106,13 @@ const PRESETS: PresetPalette[] = [
     bg: '#3b1628',
     fg: '#ffb3d1',
   },
+];
+
+const QUICK_GLOW_POSITIONS: Array<{ id: GlowPosition; label: string }> = [
+  { id: 'bottom', label: 'Снизу' },
+  { id: 'top', label: 'Сверху' },
+  { id: 'sides', label: 'Бока' },
+  { id: 'rim', label: 'Рамка' },
 ];
 
 interface SidebarControlsProps {
@@ -91,6 +143,25 @@ interface SidebarControlsProps {
   onSymbolGlowChange: (val: number) => void;
   rimGlow: number;
   onRimGlowChange: (val: number) => void;
+  glowUseSecondColor: boolean;
+  onGlowUseSecondColorChange: (enabled: boolean) => void;
+  glowSecondColorHex: string;
+  glowSecondColorText: string;
+  onGlowSecondColorPickerChange: (hex: string) => void;
+  onGlowSecondColorTextChange: (text: string) => void;
+  glowSoftness: number;
+  onGlowSoftnessChange: (val: number) => void;
+  glowOffsetX: number;
+  onGlowOffsetXChange: (val: number) => void;
+  glowOffsetY: number;
+  onGlowOffsetYChange: (val: number) => void;
+  glowRimThickness: number;
+  onGlowRimThicknessChange: (val: number) => void;
+  glowCoreBoost: number;
+  onGlowCoreBoostChange: (val: number) => void;
+  glowBlend: GlowBlendMode;
+  onGlowBlendChange: (blend: GlowBlendMode) => void;
+  onResetGlowAdvanced: () => void;
   onApplyPreset: (preset: PresetPalette) => void;
   onSwapColors: () => void;
   onRecolorNow: () => void;
@@ -133,6 +204,25 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   onSymbolGlowChange,
   rimGlow,
   onRimGlowChange,
+  glowUseSecondColor,
+  onGlowUseSecondColorChange,
+  glowSecondColorHex,
+  glowSecondColorText,
+  onGlowSecondColorPickerChange,
+  onGlowSecondColorTextChange,
+  glowSoftness,
+  onGlowSoftnessChange,
+  glowOffsetX,
+  onGlowOffsetXChange,
+  glowOffsetY,
+  onGlowOffsetYChange,
+  glowRimThickness,
+  onGlowRimThicknessChange,
+  glowCoreBoost,
+  onGlowCoreBoostChange,
+  glowBlend,
+  onGlowBlendChange,
+  onResetGlowAdvanced,
   onApplyPreset,
   onSwapColors,
   onRecolorNow,
@@ -147,6 +237,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   statusText,
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
+  const [glowAdvOpen, setGlowAdvOpen] = useState(false);
 
   const sidebarQuickThemes = QUICK_THEMES.filter((t) =>
     ['amoled', 'white', 'mint', 'crimson'].includes(t.id)
@@ -362,17 +453,67 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               />
             </div>
 
+            <div className="glow-quick-pos" role="group" aria-label="Быстрый выбор стороны свечения">
+              {QUICK_GLOW_POSITIONS.map((qp) => (
+                <button
+                  key={qp.id}
+                  type="button"
+                  className={`ui-pill${glowPosition === qp.id ? ' active' : ''}`}
+                  onClick={() => onGlowPositionChange(qp.id)}
+                >
+                  {qp.label}
+                </button>
+              ))}
+            </div>
+
             <select
               value={glowPosition}
               onChange={(e) => onGlowPositionChange(e.target.value as GlowPosition)}
               aria-label="Позиция свечения"
             >
               <option value="bottom">Снизу вверх (как на фото)</option>
-              <option value="center">Из центра</option>
               <option value="top">Сверху вниз</option>
-              <option value="bottom-right">Из правого угла</option>
-              <option value="rim">По краям плитки</option>
+              <option value="sides">По бокам (слева и справа)</option>
+              <option value="left">Слева направо</option>
+              <option value="right">Справа налево</option>
+              <option value="top-bottom">Сверху и снизу</option>
+              <option value="corners">По углам (диагональ)</option>
+              <option value="center">Из центра</option>
+              <option value="bottom-right">Из нижнего правого угла</option>
+              <option value="bottom-left">Из нижнего левого угла</option>
+              <option value="top-left">Из верхнего левого угла</option>
+              <option value="top-right">Из верхнего правого угла</option>
+              <option value="rim">По краям плитки (периметр)</option>
             </select>
+
+            <div className="glow-second-color-row">
+              <span className="sub">2-й цвет (градиент)</span>
+              <button
+                type="button"
+                className={`ui-pill${glowUseSecondColor ? ' active' : ''}`}
+                onClick={() => onGlowUseSecondColorChange(!glowUseSecondColor)}
+              >
+                {glowUseSecondColor ? 'Вкл' : 'Выкл'}
+              </button>
+            </div>
+
+            {glowUseSecondColor && (
+              <div className="color-controls" style={{ marginBottom: 8 }}>
+                <input
+                  type="color"
+                  value={glowSecondColorHex}
+                  onChange={(e) => onGlowSecondColorPickerChange(e.target.value)}
+                  aria-label="Выбрать второй цвет свечения"
+                />
+                <input
+                  type="text"
+                  value={glowSecondColorText}
+                  maxLength={7}
+                  onChange={(e) => onGlowSecondColorTextChange(e.target.value)}
+                  aria-label="HEX код второго цвета свечения"
+                />
+              </div>
+            )}
 
             <div className="glow-sliders">
               <div className="glow-slider-row">
@@ -431,6 +572,128 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
                 />
               </div>
             </div>
+
+            <div className="glow-adv-toggle-row">
+              <button
+                type="button"
+                className="glow-adv-toggle"
+                aria-expanded={glowAdvOpen}
+                onClick={() => setGlowAdvOpen((v) => !v)}
+              >
+                {glowAdvOpen ? 'Скрыть тонкие настройки' : 'Тонкие настройки'}
+              </button>
+              {glowAdvOpen && (
+                <button
+                  type="button"
+                  className="ui-pill"
+                  onClick={onResetGlowAdvanced}
+                >
+                  Сброс
+                </button>
+              )}
+            </div>
+
+            {glowAdvOpen && (
+              <div className="glow-sliders glow-adv-panel">
+                <div className="glow-slider-row">
+                  <div className="glow-slider-head">
+                    <span>Смешивание</span>
+                  </div>
+                  <div className="glow-blend-strip" role="group" aria-label="Режим смешивания свечения">
+                    {(
+                      [
+                        ['normal', 'Обычный'],
+                        ['screen', 'Экран'],
+                        ['add', 'Сложение'],
+                      ] as const
+                    ).map(([id, label]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`ui-pill${glowBlend === id ? ' active' : ''}`}
+                        onClick={() => onGlowBlendChange(id)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="glow-slider-row">
+                  <div className="glow-slider-head">
+                    <span>Мягкость спада</span>
+                    <span className="glow-slider-val">{glowSoftness}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={15}
+                    max={100}
+                    value={glowSoftness}
+                    onChange={(e) => onGlowSoftnessChange(Number(e.target.value))}
+                  />
+                </div>
+
+                <div className="glow-slider-row">
+                  <div className="glow-slider-head">
+                    <span>Яркость центра (буст)</span>
+                    <span className="glow-slider-val">{glowCoreBoost}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={glowCoreBoost}
+                    onChange={(e) => onGlowCoreBoostChange(Number(e.target.value))}
+                  />
+                </div>
+
+                <div className="glow-slider-row">
+                  <div className="glow-slider-head">
+                    <span>Толщина свечения края</span>
+                    <span className="glow-slider-val">{glowRimThickness}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={15}
+                    max={100}
+                    value={glowRimThickness}
+                    onChange={(e) => onGlowRimThicknessChange(Number(e.target.value))}
+                  />
+                </div>
+
+                <div className="glow-slider-row">
+                  <div className="glow-slider-head">
+                    <span>Смещение по X</span>
+                    <span className="glow-slider-val">
+                      {glowOffsetX > 0 ? `+${glowOffsetX}` : glowOffsetX}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-50}
+                    max={50}
+                    value={glowOffsetX}
+                    onChange={(e) => onGlowOffsetXChange(Number(e.target.value))}
+                  />
+                </div>
+
+                <div className="glow-slider-row">
+                  <div className="glow-slider-head">
+                    <span>Смещение по Y</span>
+                    <span className="glow-slider-val">
+                      {glowOffsetY > 0 ? `+${glowOffsetY}` : glowOffsetY}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-50}
+                    max={50}
+                    value={glowOffsetY}
+                    onChange={(e) => onGlowOffsetYChange(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -498,7 +761,9 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
               className="swatch"
               style={{
                 background: p.glow?.enabled
-                  ? `radial-gradient(circle at 50% 85%, ${p.glow.color} 0%, ${p.bg} 72%), ${p.fg}`
+                  ? p.glow.useSecondColor && p.glow.secondColor
+                    ? `linear-gradient(90deg, ${p.glow.color} 0%, ${p.bg} 48%, ${p.glow.secondColor} 100%)`
+                    : `radial-gradient(circle at 50% 85%, ${p.glow.color} 0%, ${p.bg} 72%), ${p.fg}`
                   : `linear-gradient(135deg, ${p.bg} 50%, ${p.fg} 50%)`,
               }}
             />

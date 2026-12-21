@@ -180,6 +180,10 @@ function computeEdgeDistance(src32: Uint32Array, w: number, h: number): Uint8Arr
 // Reusable scratch buffers to eliminate per-icon GC allocations during slider drags
 let _colFalloffX = new Float32Array(0);
 let _rowFalloffY = new Float32Array(0);
+let _colFalloffX2 = new Float32Array(0);
+let _rowFalloffY2 = new Float32Array(0);
+let _colMixX = new Float32Array(0);
+let _rowMixY = new Float32Array(0);
 let _colDx2 = new Float32Array(0);
 let _haloRow = new Float32Array(0);
 let _halfSrc = new Float32Array(0);
@@ -233,7 +237,11 @@ export function hasOriginalIconBackup(item: IconItem): boolean {
 
 export function makePaletteSpecKey(paletteSpec: PaletteSpec): string {
   const g = paletteSpec.glow;
-  return `${paletteSpec.dstBg[0]},${paletteSpec.dstBg[1]},${paletteSpec.dstBg[2]}|${paletteSpec.dstFg[0]},${paletteSpec.dstFg[1]},${paletteSpec.dstFg[2]}|${paletteSpec.mode}|${paletteSpec.invert ? 1 : 0}|${paletteSpec.shadow}|${g.enabled ? 1 : 0}|${g.color[0]},${g.color[1]},${g.color[2]}|${g.position}|${g.intensity}|${g.radius}|${g.symbolGlow}|${g.rimGlow}`;
+  const g2 =
+    g.useSecondColor && g.secondColor
+      ? `1:${g.secondColor[0]},${g.secondColor[1]},${g.secondColor[2]}`
+      : '0';
+  return `${paletteSpec.dstBg[0]},${paletteSpec.dstBg[1]},${paletteSpec.dstBg[2]}|${paletteSpec.dstFg[0]},${paletteSpec.dstFg[1]},${paletteSpec.dstFg[2]}|${paletteSpec.mode}|${paletteSpec.invert ? 1 : 0}|${paletteSpec.shadow}|${g.enabled ? 1 : 0}|${g.color[0]},${g.color[1]},${g.color[2]}|${g.position}|${g.intensity}|${g.radius}|${g.symbolGlow}|${g.rimGlow}|${g2}|${g.softness ?? 69}|${g.offsetX ?? 0}|${g.offsetY ?? 0}|${g.rimThickness ?? 36}|${g.coreBoost ?? 50}|${g.blend ?? 'normal'}`;
 }
 
 export function isItemUpToDate(item: IconItem, specKey: string): boolean {
@@ -786,39 +794,173 @@ export function recolorItemPixels(
     const gR = glow.color[0];
     const gG = glow.color[1];
     const gB = glow.color[2];
+    const useSecond = Boolean(glow.useSecondColor && glow.secondColor);
+    const g2R = useSecond && glow.secondColor ? glow.secondColor[0] : gR;
+    const g2G = useSecond && glow.secondColor ? glow.secondColor[1] : gG;
+    const g2B = useSecond && glow.secondColor ? glow.secondColor[2] : gB;
+    const dGR = g2R - gR;
+    const dGG = g2G - gG;
+    const dGB = g2B - gB;
+
     const fgR = paletteSpec.dstFg[0];
     const fgG = paletteSpec.dstFg[1];
     const fgB = paletteSpec.dstFg[2];
 
-    const boostR = (gR / 255) * 0.12;
-    const boostG = (gG / 255) * 0.12;
-    const boostB = (gB / 255) * 0.12;
+    const softness = Math.max(15, Math.min(100, glow.softness ?? 69));
+    const negK = -(1.2 + (1 - softness / 100) * 4.2);
+    const ox = (glow.offsetX ?? 0) / 100;
+    const oy = (glow.offsetY ?? 0) / 100;
+    const coreFactor = Math.max(0, Math.min(100, glow.coreBoost ?? 50)) / 50;
+    const boostScale = 0.12 * coreFactor;
+    const glowBlend = glow.blend || 'normal';
+    const isScreenBlend = glowBlend === 'screen';
+    const isAddBlend = glowBlend === 'add';
+    const inv255 = 1 / 255;
+
+    const boostR = (gR / 255) * boostScale;
+    const boostG = (gG / 255) * boostScale;
+    const boostB = (gB / 255) * boostScale;
 
     const haloR = gR * 0.45 + fgR * 0.55;
     const haloG = gG * 0.45 + fgG * 0.55;
     const haloB = gB * 0.45 + fgB * 0.55;
+    const halo2R = g2R * 0.45 + fgR * 0.55;
+    const halo2G = g2G * 0.45 + fgG * 0.55;
+    const halo2B = g2B * 0.45 + fgB * 0.55;
 
     const rimR = gR * 0.65 + fgR * 0.35;
     const rimG = gG * 0.65 + fgG * 0.35;
     const rimB = gB * 0.65 + fgB * 0.35;
+    const rim2R = g2R * 0.65 + fgR * 0.35;
+    const rim2G = g2G * 0.65 + fgG * 0.35;
+    const rim2B = g2B * 0.65 + fgB * 0.35;
 
     const pos = glow.position;
     const isRimMode = pos === 'rim';
+    const isSidesMode = pos === 'sides';
+    const isTopBottomMode = pos === 'top-bottom';
+    const isCornersMode = pos === 'corners';
+    const useVerticalMix =
+      useSecond && (isTopBottomMode || pos === 'left' || pos === 'right');
+    const useHorizontalMix = useSecond && !useVerticalMix && !isCornersMode;
 
     let radialLut: Float32Array | null = null;
     const invRadialMax2 = 1 / (1.15 * 1.15);
 
+    if (useSecond) {
+      if (useHorizontalMix) {
+        _colMixX = ensureFloatBuf(_colMixX, w);
+        for (let x = 0; x < w; x++) {
+          const nx = (x - tb.minX) * invSpanX;
+          _colMixX[x] = nx <= 0 ? 0 : nx >= 1 ? 1 : nx;
+        }
+      }
+      if (useVerticalMix) {
+        _rowMixY = ensureFloatBuf(_rowMixY, h);
+        for (let y = 0; y < h; y++) {
+          const ny = (y - tb.minY) * invSpanY;
+          _rowMixY[y] = ny <= 0 ? 0 : ny >= 1 ? 1 : ny;
+        }
+      }
+    }
+
     if (useTile) {
       if (isRimMode) {
-        const expPower = Math.max(1.2, 3.2 - spread * 1.4);
+        const expPower = Math.max(
+          1.1,
+          3.2 - spread * 1.4 + (1 - softness / 100) * 1.1
+        );
         radialLut = _radialLut;
         for (let k = 0; k < 512; k++) {
           radialLut[k] = Math.pow(Math.sqrt(k / 511), expPower);
         }
         _colDx2 = ensureFloatBuf(_colDx2, w);
         for (let x = 0; x < w; x++) {
-          const dxC = ((x - tb.minX) * invSpanX - 0.5) * 2;
+          const dxC = ((x - tb.minX) * invSpanX - (0.5 + ox)) * 2;
           _colDx2[x] = dxC * dxC;
+        }
+      } else if (isSidesMode) {
+        const rx = 0.62 * spread;
+        const ry = 0.78 * spread;
+        const kX = negK / (rx * rx);
+        const kY = negK / (ry * ry);
+        const cxL = 0.04 + ox;
+        const cxR = 0.96 + ox;
+        const cy = 0.5 + oy;
+        _colFalloffX = ensureFloatBuf(_colFalloffX, w);
+        _rowFalloffY = ensureFloatBuf(_rowFalloffY, h);
+        if (useSecond) {
+          _colMixX = ensureFloatBuf(_colMixX, w);
+        }
+        for (let x = 0; x < w; x++) {
+          const nx = (x - tb.minX) * invSpanX;
+          const dxL = nx - cxL;
+          const dxR = nx - cxR;
+          const eL = Math.exp(dxL * dxL * kX);
+          const eR = Math.exp(dxR * dxR * kX);
+          _colFalloffX[x] = eL > eR ? eL : eR;
+          if (useSecond) {
+            _colMixX[x] = eR / (eL + eR + 1e-6);
+          }
+        }
+        for (let y = 0; y < h; y++) {
+          const dy = (y - tb.minY) * invSpanY - cy;
+          _rowFalloffY[y] = Math.exp(dy * dy * kY);
+        }
+      } else if (isTopBottomMode) {
+        const rx = 0.78 * spread;
+        const ry = 0.62 * spread;
+        const kX = negK / (rx * rx);
+        const kY = negK / (ry * ry);
+        const cx = 0.5 + ox;
+        const cyT = 0.04 + oy;
+        const cyB = 0.96 + oy;
+        _colFalloffX = ensureFloatBuf(_colFalloffX, w);
+        _rowFalloffY = ensureFloatBuf(_rowFalloffY, h);
+        if (useSecond) {
+          _rowMixY = ensureFloatBuf(_rowMixY, h);
+        }
+        for (let x = 0; x < w; x++) {
+          const dx = (x - tb.minX) * invSpanX - cx;
+          _colFalloffX[x] = Math.exp(dx * dx * kX);
+        }
+        for (let y = 0; y < h; y++) {
+          const ny = (y - tb.minY) * invSpanY;
+          const dyT = ny - cyT;
+          const dyB = ny - cyB;
+          const eT = Math.exp(dyT * dyT * kY);
+          const eB = Math.exp(dyB * dyB * kY);
+          _rowFalloffY[y] = eT > eB ? eT : eB;
+          if (useSecond) {
+            _rowMixY[y] = eB / (eT + eB + 1e-6);
+          }
+        }
+      } else if (isCornersMode) {
+        const rx = 0.74 * spread;
+        const ry = 0.74 * spread;
+        const kX = negK / (rx * rx);
+        const kY = negK / (ry * ry);
+        const c1x = 0.08 + ox;
+        const c1y = 0.08 + oy;
+        const c2x = 0.92 + ox;
+        const c2y = 0.92 + oy;
+        _colFalloffX = ensureFloatBuf(_colFalloffX, w);
+        _rowFalloffY = ensureFloatBuf(_rowFalloffY, h);
+        _colFalloffX2 = ensureFloatBuf(_colFalloffX2, w);
+        _rowFalloffY2 = ensureFloatBuf(_rowFalloffY2, h);
+        for (let x = 0; x < w; x++) {
+          const nx = (x - tb.minX) * invSpanX;
+          const dx1 = nx - c1x;
+          const dx2 = nx - c2x;
+          _colFalloffX[x] = Math.exp(dx1 * dx1 * kX);
+          _colFalloffX2[x] = Math.exp(dx2 * dx2 * kX);
+        }
+        for (let y = 0; y < h; y++) {
+          const ny = (y - tb.minY) * invSpanY;
+          const dy1 = ny - c1y;
+          const dy2 = ny - c2y;
+          _rowFalloffY[y] = Math.exp(dy1 * dy1 * kY);
+          _rowFalloffY2[y] = Math.exp(dy2 * dy2 * kY);
         }
       } else {
         let cx = 0.5;
@@ -835,30 +977,61 @@ export function recolorItemPixels(
           cy = 0.04;
           rx = 0.78 * spread;
           ry = 0.62 * spread;
+        } else if (pos === 'left') {
+          cx = 0.04;
+          cy = 0.5;
+          rx = 0.62 * spread;
+          ry = 0.78 * spread;
+        } else if (pos === 'right') {
+          cx = 0.96;
+          cy = 0.5;
+          rx = 0.62 * spread;
+          ry = 0.78 * spread;
         } else if (pos === 'bottom-right') {
           cx = 0.86;
           cy = 0.9;
           rx = 0.78 * spread;
           ry = 0.72 * spread;
+        } else if (pos === 'bottom-left') {
+          cx = 0.14;
+          cy = 0.9;
+          rx = 0.78 * spread;
+          ry = 0.72 * spread;
+        } else if (pos === 'top-left') {
+          cx = 0.14;
+          cy = 0.1;
+          rx = 0.78 * spread;
+          ry = 0.72 * spread;
+        } else if (pos === 'top-right') {
+          cx = 0.86;
+          cy = 0.1;
+          rx = 0.78 * spread;
+          ry = 0.72 * spread;
         }
-        const neg25InvRx2 = -2.5 / (rx * rx);
-        const neg25InvRy2 = -2.5 / (ry * ry);
+        cx += ox;
+        cy += oy;
+        const kX = negK / (rx * rx);
+        const kY = negK / (ry * ry);
 
         _colFalloffX = ensureFloatBuf(_colFalloffX, w);
         _rowFalloffY = ensureFloatBuf(_rowFalloffY, h);
         for (let x = 0; x < w; x++) {
           const dx = (x - tb.minX) * invSpanX - cx;
-          _colFalloffX[x] = Math.exp(dx * dx * neg25InvRx2);
+          _colFalloffX[x] = Math.exp(dx * dx * kX);
         }
         for (let y = 0; y < h; y++) {
           const dy = (y - tb.minY) * invSpanY - cy;
-          _rowFalloffY[y] = Math.exp(dy * dy * neg25InvRy2);
+          _rowFalloffY[y] = Math.exp(dy * dy * kY);
         }
       }
     }
 
     const edgeDist = item.edgeDist;
-    const rimThick = Math.max(2, Math.round(Math.min(w, h) * 0.036));
+    const rimPct = Math.max(15, Math.min(100, glow.rimThickness ?? 36));
+    const rimThick = Math.max(
+      1.5,
+      Math.min(w, h) * (0.012 + (rimPct / 100) * 0.068)
+    );
     const rimMaxD = Math.ceil(rimThick * 2.2);
     let rimEdgeLut: Float32Array | null = null;
     if (useRim && edgeDist) {
@@ -876,7 +1049,6 @@ export function recolorItemPixels(
     const shift = getBlurShift(w, h);
     const stepMask = (1 << shift) - 1;
     const invStep = shift > 0 ? 1 / (1 << shift) : 1;
-    const inv255 = 1 / 255;
 
     if (blurHalf && shift > 0) {
       _haloRow = ensureFloatBuf(_haloRow, w);
@@ -885,11 +1057,15 @@ export function recolorItemPixels(
     for (let y = 0; y < h; y++) {
       const row = y * w;
       const rowFalloffY = useTile && !isRimMode ? _rowFalloffY[y] : 0;
+      const rowFalloffY2 = useTile && isCornersMode ? _rowFalloffY2[y] : 0;
       const rowScaledTile = rowFalloffY * tileStrength;
-      const rowHasTile = isRimMode ? useTile : rowScaledTile > 0.002;
-      const rowHasBoost = rowHasTile && !isRimMode && rowScaledTile > 0.015;
-      const dyC = isRimMode ? ((y - tb.minY) * invSpanY - 0.5) * 2 : 0;
+      const rowHasTile =
+        isRimMode || isCornersMode ? useTile : rowScaledTile > 0.002;
+      const rowHasBoost =
+        rowHasTile && !isRimMode && !isCornersMode && boostScale > 0 && rowScaledTile > 0.015;
+      const dyC = isRimMode ? ((y - tb.minY) * invSpanY - (0.5 + oy)) * 2 : 0;
       const dyC2 = dyC * dyC;
+      const rowMixVal = useVerticalMix ? _rowMixY[y] : 0;
 
       // Pre-upsample one row of the low-res blur buffer (eliminates 4-way branching per pixel)
       let useHaloRowBuf = false;
@@ -955,6 +1131,12 @@ export function recolorItemPixels(
         let g = 0;
         let b = 0;
 
+        let mixT = 0;
+        if (useSecond) {
+          if (useHorizontalMix) mixT = _colMixX[x];
+          else if (useVerticalMix) mixT = rowMixVal;
+        }
+
         if (rowHasTile && fgByte < 254) {
           let fx = 0;
           let scaled = 0;
@@ -963,6 +1145,14 @@ export function recolorItemPixels(
             const ri = r2 >= 1 ? 511 : (r2 * 511) | 0;
             fx = radialLut[ri];
             scaled = tileStrength * fx;
+          } else if (isCornersMode) {
+            const e1 = _colFalloffX[x] * rowFalloffY;
+            const e2 = _colFalloffX2[x] * rowFalloffY2;
+            fx = e1 > e2 ? e1 : e2;
+            scaled = tileStrength * fx;
+            if (useSecond) {
+              mixT = e2 / (e1 + e2 + 1e-6);
+            }
           } else {
             fx = _colFalloffX[x];
             scaled = rowScaledTile * fx;
@@ -973,23 +1163,42 @@ export function recolorItemPixels(
             g = (basePx >>> 8) & 0xff;
             b = (basePx >>> 16) & 0xff;
             changed = true;
-            r += (gR - r) * amt;
-            g += (gG - g) * amt;
-            b += (gB - b) * amt;
+            const curGR = useSecond ? gR + dGR * mixT : gR;
+            const curGG = useSecond ? gG + dGG * mixT : gG;
+            const curGB = useSecond ? gB + dGB * mixT : gB;
 
-            if (isRimMode) {
-              const boost = amt * fx;
-              if (boost > 0.015) {
-                r += (255 - r) * boost * boostR;
-                g += (255 - g) * boost * boostG;
-                b += (255 - b) * boost * boostB;
-              }
-            } else if (rowHasBoost) {
-              const boost = amt * fx;
-              if (boost > 0.015) {
-                r += (255 - r) * boost * rowBoostR;
-                g += (255 - g) * boost * rowBoostG;
-                b += (255 - b) * boost * rowBoostB;
+            if (isAddBlend) {
+              r += curGR * amt;
+              g += curGG * amt;
+              b += curGB * amt;
+            } else if (isScreenBlend) {
+              const sR = 255 - (255 - r) * (255 - curGR) * inv255;
+              const sG = 255 - (255 - g) * (255 - curGG) * inv255;
+              const sB = 255 - (255 - b) * (255 - curGB) * inv255;
+              r += (sR - r) * amt;
+              g += (sG - g) * amt;
+              b += (sB - b) * amt;
+            } else {
+              r += (curGR - r) * amt;
+              g += (curGG - g) * amt;
+              b += (curGB - b) * amt;
+            }
+
+            if (boostScale > 0) {
+              if (isRimMode || isCornersMode) {
+                const boost = amt * fx;
+                if (boost > 0.015) {
+                  r += (255 - r) * boost * boostR;
+                  g += (255 - g) * boost * boostG;
+                  b += (255 - b) * boost * boostB;
+                }
+              } else if (rowHasBoost) {
+                const boost = amt * fx;
+                if (boost > 0.015) {
+                  r += (255 - r) * boost * rowBoostR;
+                  g += (255 - g) * boost * rowBoostG;
+                  b += (255 - b) * boost * rowBoostB;
+                }
               }
             }
           }
@@ -1007,9 +1216,18 @@ export function recolorItemPixels(
             }
             const rawH = halo * symStrength;
             const hAmt = (rawH < 1 ? rawH : 1) * (1 - fgW * 0.5);
-            r += (haloR - r) * hAmt;
-            g += (haloG - g) * hAmt;
-            b += (haloB - b) * hAmt;
+            const curHR = useSecond ? haloR + (halo2R - haloR) * mixT : haloR;
+            const curHG = useSecond ? haloG + (halo2G - haloG) * mixT : haloG;
+            const curHB = useSecond ? haloB + (halo2B - haloB) * mixT : haloB;
+            if (isAddBlend) {
+              r += curHR * hAmt * 0.85;
+              g += curHG * hAmt * 0.85;
+              b += curHB * hAmt * 0.85;
+            } else {
+              r += (curHR - r) * hAmt;
+              g += (curHG - g) * hAmt;
+              b += (curHB - b) * hAmt;
+            }
           }
         }
 
@@ -1025,9 +1243,18 @@ export function recolorItemPixels(
                 b = (basePx >>> 16) & 0xff;
                 changed = true;
               }
-              r += (rimR - r) * rAmt;
-              g += (rimG - g) * rAmt;
-              b += (rimB - b) * rAmt;
+              const curRR = useSecond ? rimR + (rim2R - rimR) * mixT : rimR;
+              const curRG = useSecond ? rimG + (rim2G - rimG) * mixT : rimG;
+              const curRB = useSecond ? rimB + (rim2B - rimB) * mixT : rimB;
+              if (isAddBlend) {
+                r += curRR * rAmt * 0.9;
+                g += curRG * rAmt * 0.9;
+                b += curRB * rAmt * 0.9;
+              } else {
+                r += (curRR - r) * rAmt;
+                g += (curRG - g) * rAmt;
+                b += (curRB - b) * rAmt;
+              }
             }
           }
         }

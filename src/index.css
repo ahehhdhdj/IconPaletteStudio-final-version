@@ -1010,6 +1010,70 @@ body.ui-light .wp-preview-scrim {
   margin-top: 10px;
 }
 
+.glow-quick-pos {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.glow-quick-pos .ui-pill {
+  padding: 5px 4px;
+  font-size: 11px;
+  text-align: center;
+  justify-content: center;
+}
+
+.glow-second-color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 9px;
+  margin-bottom: 6px;
+}
+
+.glow-adv-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 11px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+}
+
+.glow-adv-toggle {
+  flex: 1;
+  text-align: left;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--panel-2-solid);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.glow-adv-panel {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.glow-blend-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.glow-blend-strip .ui-pill {
+  padding: 5px 4px;
+  font-size: 11px;
+  text-align: center;
+  justify-content: center;
+}
+
 .glow-slider-row {
   display: flex;
   flex-direction: column;

@@ -8,6 +8,7 @@ import { SettingsPanel } from './components/SettingsPanel';
 import { SidebarControls } from './components/SidebarControls';
 import type {
   AppTab,
+  GlowBlendMode,
   GlowPosition,
   GridBg,
   IconItem,
@@ -189,6 +190,15 @@ export function App() {
   const [glowRadius, setGlowRadius] = useState(85);
   const [symbolGlow, setSymbolGlow] = useState(20);
   const [rimGlow, setRimGlow] = useState(18);
+  const [glowUseSecondColor, setGlowUseSecondColor] = useState(false);
+  const [glowSecondColorHex, setGlowSecondColorHex] = useState('#06b6d4');
+  const [glowSecondColorText, setGlowSecondColorText] = useState('#06b6d4');
+  const [glowSoftness, setGlowSoftness] = useState(69);
+  const [glowOffsetX, setGlowOffsetX] = useState(0);
+  const [glowOffsetY, setGlowOffsetY] = useState(0);
+  const [glowRimThickness, setGlowRimThickness] = useState(36);
+  const [glowCoreBoost, setGlowCoreBoost] = useState(50);
+  const [glowBlend, setGlowBlend] = useState<GlowBlendMode>('normal');
 
   const [mode, setMode] = useState<RecolorMode>('adaptive');
   const [polarity, setPolarity] = useState<PolarityMode>('auto');
@@ -295,6 +305,14 @@ export function App() {
       glowRadius?: number;
       symbolGlow?: number;
       rimGlow?: number;
+      glowUseSecondColor?: boolean;
+      glowSecondColorHex?: string;
+      glowSoftness?: number;
+      glowOffsetX?: number;
+      glowOffsetY?: number;
+      glowRimThickness?: number;
+      glowCoreBoost?: number;
+      glowBlend?: GlowBlendMode;
     }): PaletteSpec => ({
       dstBg: hexToRgb(overrides?.bgHex ?? bgHex),
       dstFg: hexToRgb(overrides?.fgHex ?? fgHex),
@@ -309,6 +327,14 @@ export function App() {
         radius: overrides?.glowRadius ?? glowRadius,
         symbolGlow: overrides?.symbolGlow ?? symbolGlow,
         rimGlow: overrides?.rimGlow ?? rimGlow,
+        useSecondColor: overrides?.glowUseSecondColor ?? glowUseSecondColor,
+        secondColor: hexToRgb(overrides?.glowSecondColorHex ?? glowSecondColorHex),
+        softness: overrides?.glowSoftness ?? glowSoftness,
+        offsetX: overrides?.glowOffsetX ?? glowOffsetX,
+        offsetY: overrides?.glowOffsetY ?? glowOffsetY,
+        rimThickness: overrides?.glowRimThickness ?? glowRimThickness,
+        coreBoost: overrides?.glowCoreBoost ?? glowCoreBoost,
+        blend: overrides?.glowBlend ?? glowBlend,
       },
     }),
     [
@@ -324,6 +350,14 @@ export function App() {
       glowRadius,
       symbolGlow,
       rimGlow,
+      glowUseSecondColor,
+      glowSecondColorHex,
+      glowSoftness,
+      glowOffsetX,
+      glowOffsetY,
+      glowRimThickness,
+      glowCoreBoost,
+      glowBlend,
     ]
   );
 
@@ -528,6 +562,84 @@ export function App() {
     scheduleRecolor(buildSpec({ rimGlow: val }));
   };
 
+  const handleGlowUseSecondColorChange = (enabled: boolean) => {
+    setGlowUseSecondColor(enabled);
+    runRecolor(
+      itemsRef.current,
+      buildSpec({ glowUseSecondColor: enabled }),
+      true,
+      false
+    );
+  };
+
+  const handleGlowSecondColorPickerChange = (hex: string) => {
+    const norm = normalizeHex(hex) || hex;
+    setGlowSecondColorHex(norm);
+    setGlowSecondColorText(norm);
+    scheduleRecolor(buildSpec({ glowSecondColorHex: norm }));
+  };
+
+  const handleGlowSecondColorTextChange = (text: string) => {
+    setGlowSecondColorText(text);
+    const norm = normalizeHex(text);
+    if (norm) {
+      setGlowSecondColorHex(norm);
+      scheduleRecolor(buildSpec({ glowSecondColorHex: norm }));
+    }
+  };
+
+  const handleGlowSoftnessChange = (val: number) => {
+    setGlowSoftness(val);
+    scheduleRecolor(buildSpec({ glowSoftness: val }));
+  };
+
+  const handleGlowOffsetXChange = (val: number) => {
+    setGlowOffsetX(val);
+    scheduleRecolor(buildSpec({ glowOffsetX: val }));
+  };
+
+  const handleGlowOffsetYChange = (val: number) => {
+    setGlowOffsetY(val);
+    scheduleRecolor(buildSpec({ glowOffsetY: val }));
+  };
+
+  const handleGlowRimThicknessChange = (val: number) => {
+    setGlowRimThickness(val);
+    scheduleRecolor(buildSpec({ glowRimThickness: val }));
+  };
+
+  const handleGlowCoreBoostChange = (val: number) => {
+    setGlowCoreBoost(val);
+    scheduleRecolor(buildSpec({ glowCoreBoost: val }));
+  };
+
+  const handleGlowBlendChange = (blend: GlowBlendMode) => {
+    setGlowBlend(blend);
+    runRecolor(itemsRef.current, buildSpec({ glowBlend: blend }), true, false);
+  };
+
+  const handleResetGlowAdvanced = () => {
+    setGlowSoftness(69);
+    setGlowOffsetX(0);
+    setGlowOffsetY(0);
+    setGlowRimThickness(36);
+    setGlowCoreBoost(50);
+    setGlowBlend('normal');
+    runRecolor(
+      itemsRef.current,
+      buildSpec({
+        glowSoftness: 69,
+        glowOffsetX: 0,
+        glowOffsetY: 0,
+        glowRimThickness: 36,
+        glowCoreBoost: 50,
+        glowBlend: 'normal',
+      }),
+      true,
+      false
+    );
+  };
+
   const handleApplyPreset = (preset: PresetPalette) => {
     const nBg = normalizeHex(preset.bg) || preset.bg;
     const nFg = normalizeHex(preset.fg) || preset.fg;
@@ -543,6 +655,17 @@ export function App() {
       const nextRad = preset.glow.radius ?? glowRadius;
       const nextSym = preset.glow.symbolGlow ?? symbolGlow;
       const nextRim = preset.glow.rimGlow ?? rimGlow;
+      const nextUseSecond = preset.glow.useSecondColor ?? false;
+      const nextSecondHex =
+        (preset.glow.secondColor && normalizeHex(preset.glow.secondColor)) ||
+        glowSecondColorHex;
+      const nextSoftness = preset.glow.softness ?? 69;
+      const nextOx = preset.glow.offsetX ?? 0;
+      const nextOy = preset.glow.offsetY ?? 0;
+      const nextRimThick = preset.glow.rimThickness ?? 36;
+      const nextCoreBoost = preset.glow.coreBoost ?? 50;
+      const nextBlend = preset.glow.blend ?? 'normal';
+
       setGlowEnabled(preset.glow.enabled);
       setGlowColorHex(nGlow);
       setGlowColorText(nGlow);
@@ -551,6 +674,15 @@ export function App() {
       setGlowRadius(nextRad);
       setSymbolGlow(nextSym);
       setRimGlow(nextRim);
+      setGlowUseSecondColor(nextUseSecond);
+      setGlowSecondColorHex(nextSecondHex);
+      setGlowSecondColorText(nextSecondHex);
+      setGlowSoftness(nextSoftness);
+      setGlowOffsetX(nextOx);
+      setGlowOffsetY(nextOy);
+      setGlowRimThickness(nextRimThick);
+      setGlowCoreBoost(nextCoreBoost);
+      setGlowBlend(nextBlend);
       runRecolor(
         itemsRef.current,
         buildSpec({
@@ -563,6 +695,14 @@ export function App() {
           glowRadius: nextRad,
           symbolGlow: nextSym,
           rimGlow: nextRim,
+          glowUseSecondColor: nextUseSecond,
+          glowSecondColorHex: nextSecondHex,
+          glowSoftness: nextSoftness,
+          glowOffsetX: nextOx,
+          glowOffsetY: nextOy,
+          glowRimThickness: nextRimThick,
+          glowCoreBoost: nextCoreBoost,
+          glowBlend: nextBlend,
         }),
         true,
         false
@@ -1110,6 +1250,25 @@ export function App() {
             onSymbolGlowChange={handleSymbolGlowChange}
             rimGlow={rimGlow}
             onRimGlowChange={handleRimGlowChange}
+            glowUseSecondColor={glowUseSecondColor}
+            onGlowUseSecondColorChange={handleGlowUseSecondColorChange}
+            glowSecondColorHex={glowSecondColorHex}
+            glowSecondColorText={glowSecondColorText}
+            onGlowSecondColorPickerChange={handleGlowSecondColorPickerChange}
+            onGlowSecondColorTextChange={handleGlowSecondColorTextChange}
+            glowSoftness={glowSoftness}
+            onGlowSoftnessChange={handleGlowSoftnessChange}
+            glowOffsetX={glowOffsetX}
+            onGlowOffsetXChange={handleGlowOffsetXChange}
+            glowOffsetY={glowOffsetY}
+            onGlowOffsetYChange={handleGlowOffsetYChange}
+            glowRimThickness={glowRimThickness}
+            onGlowRimThicknessChange={handleGlowRimThicknessChange}
+            glowCoreBoost={glowCoreBoost}
+            onGlowCoreBoostChange={handleGlowCoreBoostChange}
+            glowBlend={glowBlend}
+            onGlowBlendChange={handleGlowBlendChange}
+            onResetGlowAdvanced={handleResetGlowAdvanced}
             onApplyPreset={handleApplyPreset}
             onSwapColors={handleSwapColors}
             onRecolorNow={handleRecolorNow}

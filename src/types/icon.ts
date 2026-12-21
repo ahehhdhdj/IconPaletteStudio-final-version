@@ -3,7 +3,21 @@ export type PolarityMode = 'auto' | 'invert';
 export type ShadowMode = 'neutral' | 'remove' | 'asis';
 export type IconShape = 'shape-rounded' | 'shape-circle' | 'shape-square';
 export type GridBg = 'bg-checker' | 'bg-dark' | 'bg-light';
-export type GlowPosition = 'bottom' | 'center' | 'top' | 'bottom-right' | 'rim';
+export type GlowPosition =
+  | 'bottom'
+  | 'top'
+  | 'left'
+  | 'right'
+  | 'sides'
+  | 'top-bottom'
+  | 'corners'
+  | 'center'
+  | 'bottom-right'
+  | 'bottom-left'
+  | 'top-left'
+  | 'top-right'
+  | 'rim';
+export type GlowBlendMode = 'normal' | 'screen' | 'add';
 
 export type AppTab = 'studio' | 'settings';
 export type ThemeMode = 'dark' | 'light' | 'system';
@@ -74,6 +88,14 @@ export interface GlowSpec {
   radius: number; // 25..150
   symbolGlow: number; // 0..100
   rimGlow: number; // 0..100
+  useSecondColor?: boolean;
+  secondColor?: [number, number, number];
+  softness?: number; // 15..100
+  offsetX?: number; // -50..50
+  offsetY?: number; // -50..50
+  rimThickness?: number; // 15..100
+  coreBoost?: number; // 0..100
+  blend?: GlowBlendMode;
 }
 
 export interface PaletteSpec {
@@ -137,5 +159,13 @@ export interface PresetPalette {
     radius?: number;
     symbolGlow?: number;
     rimGlow?: number;
+    useSecondColor?: boolean;
+    secondColor?: string;
+    softness?: number;
+    offsetX?: number;
+    offsetY?: number;
+    rimThickness?: number;
+    coreBoost?: number;
+    blend?: GlowBlendMode;
   };
 }
