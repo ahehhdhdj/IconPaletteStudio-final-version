@@ -16,6 +16,7 @@ import type {
   PresetPalette,
   RecolorMode,
   ShadowMode,
+  ThemeMode,
   UiPrefs,
 } from './types/icon';
 import {
@@ -69,13 +70,25 @@ const DEFAULT_UI_PREFS: UiPrefs = {
   },
 };
 
+function sanitizeMtzFileName(rawName: string): string {
+  const cleaned = (rawName || '').replace(/[\\/:*?"<>|]/g, '_').trim();
+  if (!cleaned) return 'recolored_theme.mtz';
+  return /\.mtz$/i.test(cleaned) ? cleaned : `${cleaned}.mtz`;
+}
+
 function loadInitialUiPrefs(): UiPrefs {
   try {
     const raw = localStorage.getItem('ips_ui_prefs');
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<UiPrefs>;
-      const themeMode =
-        parsed.themeMode ?? (parsed.light ? 'light' : DEFAULT_UI_PREFS.themeMode);
+      const themeMode: ThemeMode =
+        parsed.themeMode === 'dark' ||
+        parsed.themeMode === 'light' ||
+        parsed.themeMode === 'system'
+          ? parsed.themeMode
+          : parsed.light
+            ? 'light'
+            : 'dark';
       return {
         ...DEFAULT_UI_PREFS,
         ...parsed,
@@ -141,24 +154,32 @@ export function App() {
   const mtzTemplateZipRef = useRef<JSZip | null>(null);
   const mtzInnerIconsZipRef = useRef<JSZip | null>(null);
   const mtzIconsEntryPathRef = useRef<string | null>(null);
-  const webMtzDirRef = useRef<Awaited<ReturnType<typeof loadWebMtzDirHandle>>>(null);
-  const recolorTimerRef = useRef<number | null>(null);
+  const webMtzDirHandleRef = useRef<Awaited<ReturnType<typeof loadWebMtzDirHandle>>>(null);
+  const recolorRafRef = useRef<number | null>(null);
+  const pendingSpecRef = useRef<PaletteSpec | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
     const mq = window.matchMedia('(prefers-color-scheme: light)');
     const onChange = (e: MediaQueryListEvent) => setSystemPrefersLight(e.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
+    setSystemPrefersLight(mq.matches);
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', onChange);
+      return () => mq.removeEventListener('change', onChange);
+    }
+    return undefined;
   }, []);
 
   useEffect(() => {
-    if (isNativeAndroid()) return;
+    let active = true;
     loadWebMtzDirHandle().then((handle) => {
-      if (handle) {
-        webMtzDirRef.current = handle;
+      if (active) {
+        webMtzDirHandleRef.current = handle;
       }
     });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -223,10 +244,11 @@ export function App() {
   );
 
   const runRecolor = useCallback((targetItems: IconItem[], spec: PaletteSpec) => {
-    if (recolorTimerRef.current !== null) {
-      window.clearTimeout(recolorTimerRef.current);
-      recolorTimerRef.current = null;
+    if (recolorRafRef.current !== null) {
+      window.cancelAnimationFrame(recolorRafRef.current);
+      recolorRafRef.current = null;
     }
+    pendingSpecRef.current = null;
     const t0 = performance.now();
     for (let i = 0; i < targetItems.length; i++) {
       recolorItemPixels(targetItems[i], spec);
@@ -239,22 +261,25 @@ export function App() {
   }, []);
 
   const scheduleRecolor = useCallback(
-    (spec: PaletteSpec, delayMs = 24) => {
-      if (recolorTimerRef.current !== null) {
-        window.clearTimeout(recolorTimerRef.current);
-      }
-      recolorTimerRef.current = window.setTimeout(() => {
-        recolorTimerRef.current = null;
-        runRecolor(itemsRef.current, spec);
-      }, delayMs);
+    (spec: PaletteSpec) => {
+      pendingSpecRef.current = spec;
+      if (recolorRafRef.current !== null) return;
+      recolorRafRef.current = window.requestAnimationFrame(() => {
+        recolorRafRef.current = null;
+        const nextSpec = pendingSpecRef.current;
+        pendingSpecRef.current = null;
+        if (nextSpec) {
+          runRecolor(itemsRef.current, nextSpec);
+        }
+      });
     },
     [runRecolor]
   );
 
   useEffect(() => {
     return () => {
-      if (recolorTimerRef.current !== null) {
-        window.clearTimeout(recolorTimerRef.current);
+      if (recolorRafRef.current !== null) {
+        window.cancelAnimationFrame(recolorRafRef.current);
       }
     };
   }, []);
@@ -319,22 +344,22 @@ export function App() {
 
   const handleGlowIntensityChange = (val: number) => {
     setGlowIntensity(val);
-    scheduleRecolor(buildSpec({ glowIntensity: val }), 24);
+    scheduleRecolor(buildSpec({ glowIntensity: val }));
   };
 
   const handleGlowRadiusChange = (val: number) => {
     setGlowRadius(val);
-    scheduleRecolor(buildSpec({ glowRadius: val }), 24);
+    scheduleRecolor(buildSpec({ glowRadius: val }));
   };
 
   const handleSymbolGlowChange = (val: number) => {
     setSymbolGlow(val);
-    scheduleRecolor(buildSpec({ symbolGlow: val }), 28);
+    scheduleRecolor(buildSpec({ symbolGlow: val }));
   };
 
   const handleRimGlowChange = (val: number) => {
     setRimGlow(val);
-    scheduleRecolor(buildSpec({ rimGlow: val }), 24);
+    scheduleRecolor(buildSpec({ rimGlow: val }));
   };
 
   const handleApplyPreset = (preset: PresetPalette) => {
@@ -471,27 +496,6 @@ export function App() {
     [buildSpec]
   );
 
-  const handlePickNativeFolder = useCallback(async () => {
-    try {
-      setStatusText('Открытие папки...');
-      const res = await pickNativeAndroidFolder((loaded, total) => {
-        setStatusText(`Чтение файлов из папки: ${loaded} / ${total}`);
-      });
-      if (res.cancelled) {
-        setStatusText('Выбор папки отменён');
-        return;
-      }
-      if (!res.files.length) {
-        setStatusText('В выбранной папке нет PNG/JPG/WebP');
-        return;
-      }
-      await handleFilesSelected(res.files, true);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setStatusText(`Не удалось прочитать папку: ${msg}`);
-    }
-  }, [handleFilesSelected]);
-
   const handleLoadDemo = async () => {
     const samples = await createDemoIconBlobs();
     const nextList = [...itemsRef.current];
@@ -540,6 +544,78 @@ export function App() {
     setStatusText('Все иконки удалены');
   };
 
+  const handlePickNativeFolder = useCallback(async () => {
+    try {
+      setStatusText('Открытие выбора папки...');
+      const res = await pickNativeAndroidFolder((loaded, total) => {
+        setStatusText(`Чтение папки: ${loaded} / ${total}...`);
+      });
+      if (res.cancelled) {
+        setStatusText('');
+        return;
+      }
+      if (!res.files.length) {
+        setStatusText('В выбранной папке нет PNG/JPG/WebP');
+        return;
+      }
+      await handleFilesSelected(res.files, true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatusText(`Ошибка чтения папки: ${msg}`);
+    }
+  }, [handleFilesSelected]);
+
+  const handlePickMtzFolder = useCallback(async () => {
+    try {
+      if (isNativeAndroid()) {
+        const res = await pickNativeMtzSaveFolder();
+        if (res.cancelled || !res.treeUri) return;
+        const folderName = res.folderName || 'Выбранная папка';
+        setUiPrefs((prev) => ({
+          ...prev,
+          mtzExport: {
+            ...prev.mtzExport,
+            folderName,
+            folderUri: res.treeUri || '',
+          },
+        }));
+        setStatusText(`Папка для MTZ: ${folderName}`);
+        return;
+      }
+      if (supportsWebDirectorySavePicker()) {
+        const res = await pickWebDirectoryHandle();
+        if (res.cancelled || !res.handle) return;
+        webMtzDirHandleRef.current = res.handle;
+        setUiPrefs((prev) => ({
+          ...prev,
+          mtzExport: {
+            ...prev.mtzExport,
+            folderName: res.handle?.name || 'Выбранная папка',
+            folderUri: '',
+          },
+        }));
+        setStatusText(`Папка для MTZ: ${res.handle.name}`);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatusText(`Ошибка выбора папки: ${msg}`);
+    }
+  }, []);
+
+  const handleClearMtzFolder = useCallback(async () => {
+    webMtzDirHandleRef.current = null;
+    await saveWebMtzDirHandle(null);
+    setUiPrefs((prev) => ({
+      ...prev,
+      mtzExport: {
+        ...prev.mtzExport,
+        folderName: '',
+        folderUri: '',
+      },
+    }));
+    setStatusText('Папка сохранения MTZ сброшена');
+  }, []);
+
   const handleDownloadSingle = async (item: IconItem) => {
     const exp = await getExportData(item);
     await deliverFile(exp.fileName, exp.mime, exp.blob);
@@ -573,64 +649,6 @@ export function App() {
     setStatusText(`ZIP готов (${current.length} иконок)`);
   };
 
-  const handlePickMtzFolder = useCallback(async () => {
-    try {
-      if (isNativeAndroid()) {
-        const res = await pickNativeMtzSaveFolder();
-        if (res.cancelled || !res.treeUri) {
-          setStatusText('Выбор папки для MTZ отменён');
-          return;
-        }
-        const folderName = res.folderName || 'Выбранная папка';
-        setUiPrefs((prev) => ({
-          ...prev,
-          mtzExport: {
-            ...prev.mtzExport,
-            folderName,
-            folderUri: res.treeUri || '',
-          },
-        }));
-        setStatusText(`Папка для MTZ выбрана: ${folderName}`);
-        return;
-      }
-
-      if (supportsWebDirectorySavePicker()) {
-        const res = await pickWebDirectoryHandle();
-        if (res.cancelled || !res.handle) {
-          setStatusText('Выбор папки для MTZ отменён');
-          return;
-        }
-        webMtzDirRef.current = res.handle;
-        setUiPrefs((prev) => ({
-          ...prev,
-          mtzExport: {
-            ...prev.mtzExport,
-            folderName: res.handle?.name || 'Выбранная папка',
-            folderUri: '',
-          },
-        }));
-        setStatusText(`Папка для MTZ выбрана: ${res.handle.name}`);
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setStatusText(`Не удалось выбрать папку: ${msg}`);
-    }
-  }, []);
-
-  const handleClearMtzFolder = useCallback(async () => {
-    webMtzDirRef.current = null;
-    await saveWebMtzDirHandle(null);
-    setUiPrefs((prev) => ({
-      ...prev,
-      mtzExport: {
-        ...prev.mtzExport,
-        folderName: '',
-        folderUri: '',
-      },
-    }));
-    setStatusText('Папка сохранения MTZ сброшена');
-  }, []);
-
   const handleExportMtz = async () => {
     const current = itemsRef.current;
     if (!current.length) {
@@ -645,44 +663,33 @@ export function App() {
         mtzInnerIconsZipRef.current,
         mtzIconsEntryPathRef.current
       );
-
-      const rawName = (uiPrefs.mtzExport.fileName || 'recolored_theme.mtz')
-        .replace(/[\\/:*?"<>|]/g, '_')
-        .trim();
-      const targetName = !rawName
-        ? 'recolored_theme.mtz'
-        : /\.mtz$/i.test(rawName)
-          ? rawName
-          : `${rawName}.mtz`;
-
+      const fileName = sanitizeMtzFileName(uiPrefs.mtzExport.fileName);
       if (isNativeAndroid() && uiPrefs.mtzExport.folderUri) {
         const saved = await saveBlobToNativeFolder(
           uiPrefs.mtzExport.folderUri,
-          targetName,
+          fileName,
           'application/octet-stream',
           blob,
           uiPrefs.mtzExport.overwrite
         );
         setStatusText(
-          `MTZ сохранён в папку «${uiPrefs.mtzExport.folderName}» (${saved.fileName})`
+          `MTZ сохранён: ${uiPrefs.mtzExport.folderName}/${saved.fileName}`
         );
         return;
       }
-
-      if (!isNativeAndroid() && webMtzDirRef.current) {
-        const writtenName = await writeBlobToWebDirectory(
-          webMtzDirRef.current,
-          targetName,
+      if (webMtzDirHandleRef.current) {
+        const savedName = await writeBlobToWebDirectory(
+          webMtzDirHandleRef.current,
+          fileName,
           blob,
           uiPrefs.mtzExport.overwrite
         );
         setStatusText(
-          `MTZ сохранён в папку «${uiPrefs.mtzExport.folderName}» (${writtenName})`
+          `MTZ сохранён: ${uiPrefs.mtzExport.folderName || webMtzDirHandleRef.current.name}/${savedName}`
         );
         return;
       }
-
-      await deliverFile(targetName, 'application/octet-stream', blob);
+      await deliverFile(fileName, 'application/octet-stream', blob);
       setStatusText(`MTZ готов (${current.length} иконок)`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -726,19 +733,23 @@ export function App() {
             Настройки
           </button>
         </div>
-
         <div className="workspace-tab-meta">
-          <span>Тема: {isLightActive ? 'Дневная' : 'Ночная'}</span>
-          {uiPrefs.mtzExport.folderName && (
-            <>
-              <span aria-hidden="true"> · </span>
-              <span>MTZ: {uiPrefs.mtzExport.folderName}</span>
-            </>
-          )}
+          {items.length > 0 ? `Иконок: ${items.length}` : 'Нет иконок'}
         </div>
       </div>
 
-      {activeTab === 'studio' ? (
+      {activeTab === 'settings' ? (
+        <SettingsPanel
+          uiPrefs={uiPrefs}
+          onUpdateUiPrefs={updateUiPrefs}
+          onPickMtzFolder={handlePickMtzFolder}
+          onClearMtzFolder={handleClearMtzFolder}
+          onExportMtzNow={handleExportMtz}
+          hasIcons={items.length > 0}
+          iconCount={items.length}
+          statusText={statusText}
+        />
+      ) : (
         <main>
           <SidebarControls
             uiPrefs={uiPrefs}
@@ -796,17 +807,6 @@ export function App() {
             onOpenCompare={(id) => setSelectedId(id)}
           />
         </main>
-      ) : (
-        <SettingsPanel
-          uiPrefs={uiPrefs}
-          onUpdateUiPrefs={updateUiPrefs}
-          onPickMtzFolder={handlePickMtzFolder}
-          onClearMtzFolder={handleClearMtzFolder}
-          onExportMtzNow={handleExportMtz}
-          hasIcons={items.length > 0}
-          iconCount={items.length}
-          statusText={statusText}
-        />
       )}
 
       <CompareModal

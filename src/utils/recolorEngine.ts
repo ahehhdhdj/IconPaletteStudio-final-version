@@ -177,6 +177,21 @@ function computeEdgeDistance(src32: Uint32Array, w: number, h: number): Uint8Arr
   return dist;
 }
 
+// Reusable scratch buffers to eliminate per-icon GC allocations during slider drags
+let _colFalloffX = new Float32Array(0);
+let _rowFalloffY = new Float32Array(0);
+let _colDx2 = new Float32Array(0);
+let _halfSrc = new Float32Array(0);
+let _halfTmp = new Float32Array(0);
+let _halfDst1 = new Float32Array(0);
+let _halfDst2 = new Float32Array(0);
+let _radialLut = new Float32Array(512);
+let _rimEdgeLut = new Float32Array(0);
+
+function ensureFloatBuf(buf: Float32Array<ArrayBuffer>, size: number): Float32Array<ArrayBuffer> {
+  return buf.length >= size ? buf : new Float32Array(size);
+}
+
 function boxBlur1Pass(
   src: Float32Array,
   tmp: Float32Array,
@@ -192,37 +207,98 @@ function boxBlur1Pass(
     const row = y * w;
     let sum = src[row] * (radius + 1);
     for (let x = 1; x <= radius; x++) {
-      sum += src[row + Math.min(x, w - 1)];
+      sum += src[row + (x < w ? x : w - 1)];
     }
     for (let x = 0; x < w; x++) {
       tmp[row + x] = sum * invWin;
-      const outIdx = Math.max(0, x - radius);
-      const inIdx = Math.min(w - 1, x + radius + 1);
-      sum += src[row + inIdx] - src[row + outIdx];
+      const outIdx = x - radius;
+      const inIdx = x + radius + 1;
+      sum += src[row + (inIdx < w ? inIdx : w - 1)] - src[row + (outIdx > 0 ? outIdx : 0)];
     }
   }
 
   for (let x = 0; x < w; x++) {
     let sum = tmp[x] * (radius + 1);
     for (let y = 1; y <= radius; y++) {
-      sum += tmp[Math.min(y, h - 1) * w + x];
+      sum += tmp[(y < h ? y : h - 1) * w + x];
     }
     for (let y = 0; y < h; y++) {
       dst[y * w + x] = sum * invWin;
-      const outY = Math.max(0, y - radius);
-      const inY = Math.min(h - 1, y + radius + 1);
-      sum += tmp[inY * w + x] - tmp[outY * w + x];
+      const outY = y - radius;
+      const inY = y + radius + 1;
+      sum += tmp[(inY < h ? inY : h - 1) * w + x] - tmp[(outY > 0 ? outY : 0) * w + x];
     }
   }
 }
 
-function blurMask(src: Float32Array, w: number, h: number, radius: number): Float32Array {
-  const tmp = new Float32Array(w * h);
-  const dst1 = new Float32Array(w * h);
-  const dst2 = new Float32Array(w * h);
-  boxBlur1Pass(src, tmp, dst1, w, h, radius);
-  boxBlur1Pass(dst1, tmp, dst2, w, h, Math.max(1, Math.floor(radius * 0.75)));
-  return dst2;
+function ensureHalfResBlur(
+  item: IconItem,
+  fgMask: Uint8Array,
+  shadowMask: Uint8Array,
+  blurCacheKey: string
+): void {
+  if (item.blurHalf && item.blurCacheKey === blurCacheKey) {
+    return;
+  }
+
+  const w = item.width;
+  const h = item.height;
+  const src32 = item.src32;
+  const useHalf = Math.max(w, h) >= 64;
+  const hw = useHalf ? (w + 1) >> 1 : w;
+  const hh = useHalf ? (h + 1) >> 1 : h;
+  const hLen = hw * hh;
+
+  _halfSrc = ensureFloatBuf(_halfSrc, hLen);
+  _halfTmp = ensureFloatBuf(_halfTmp, hLen);
+  _halfDst1 = ensureFloatBuf(_halfDst1, hLen);
+  _halfDst2 = ensureFloatBuf(_halfDst2, hLen);
+
+  if (useHalf) {
+    for (let hy = 0; hy < hh; hy++) {
+      const y0 = hy << 1;
+      const y1 = y0 + 1 < h ? y0 + 1 : y0;
+      const row0 = y0 * w;
+      const row1 = y1 * w;
+      const hRow = hy * hw;
+      for (let hx = 0; hx < hw; hx++) {
+        const x0 = hx << 1;
+        const x1 = x0 + 1 < w ? x0 + 1 : x0;
+        let acc = 0;
+        let i = row0 + x0;
+        if (src32[i] >>> 24 >= 24 && !shadowMask[i]) acc += fgMask[i];
+        i = row0 + x1;
+        if (src32[i] >>> 24 >= 24 && !shadowMask[i]) acc += fgMask[i];
+        i = row1 + x0;
+        if (src32[i] >>> 24 >= 24 && !shadowMask[i]) acc += fgMask[i];
+        i = row1 + x1;
+        if (src32[i] >>> 24 >= 24 && !shadowMask[i]) acc += fgMask[i];
+        _halfSrc[hRow + hx] = acc * 0.25;
+      }
+    }
+  } else {
+    for (let i = 0; i < hLen; i++) {
+      _halfSrc[i] = src32[i] >>> 24 >= 24 && !shadowMask[i] ? fgMask[i] : 0;
+    }
+  }
+
+  const baseRadius = Math.max(2, Math.round(Math.min(w, h) * 0.042));
+  const r1 = Math.max(1, useHalf ? Math.round(baseRadius * 0.5) : baseRadius);
+  const r2 = Math.max(1, Math.floor(r1 * 0.75));
+  boxBlur1Pass(_halfSrc, _halfTmp, _halfDst1, hw, hh, r1);
+  boxBlur1Pass(_halfDst1, _halfTmp, _halfDst2, hw, hh, r2);
+
+  if (!item.blurHalf || item.blurHalf.length !== hLen) {
+    item.blurHalf = new Uint8Array(hLen);
+  }
+  const out = item.blurHalf;
+  for (let i = 0; i < hLen; i++) {
+    const v = _halfDst2[i];
+    out[i] = v <= 0 ? 0 : v >= 255 ? 255 : (v + 0.5) | 0;
+  }
+  item.blurHalfW = hw;
+  item.blurHalfH = hh;
+  item.blurCacheKey = blurCacheKey;
 }
 
 export function detectSourceBgIsLight(
@@ -268,7 +344,7 @@ export function detectSourceBgIsLight(
 }
 
 type LutSpec =
-  | { kind: 'luma'; lut: Uint32Array; fgWeightLut: Float32Array }
+  | { kind: 'luma'; lut: Uint32Array; fgWeightByteLut: Uint8Array }
   | {
       kind: 'vector';
       lut: Uint32Array;
@@ -296,16 +372,16 @@ export function makeTargetLut(
   const fgPack = fgR | (fgG << 8) | (fgB << 16);
 
   const lut = new Uint32Array(256);
-  const fgWeightLut = new Float32Array(256);
+  const fgWeightByteLut = new Uint8Array(256);
 
   if (mode === 'strict2') {
     const mid = bounds ? (bounds.lo + bounds.hi) >> 1 : 128;
     for (let l = 0; l < 256; l++) {
       const isFg = darkIsFg ? l <= mid : l >= mid;
       lut[l] = isFg ? fgPack : bgPack;
-      fgWeightLut[l] = isFg ? 1 : 0;
+      fgWeightByteLut[l] = isFg ? 255 : 0;
     }
-    return { kind: 'luma', lut, fgWeightLut };
+    return { kind: 'luma', lut, fgWeightByteLut };
   }
 
   if (mode === 'adaptive') {
@@ -317,13 +393,13 @@ export function makeTargetLut(
       if (t < 0) t = 0;
       else if (t > 1) t = 1;
       const fgWeight = darkIsFg ? 1 - t : t;
-      fgWeightLut[l] = fgWeight;
+      fgWeightByteLut[l] = (fgWeight * 255 + 0.5) | 0;
       const r = (bgR + (fgR - bgR) * fgWeight + 0.5) | 0;
       const g = (bgG + (fgG - bgG) * fgWeight + 0.5) | 0;
       const b = (bgB + (fgB - bgB) * fgWeight + 0.5) | 0;
       lut[l] = (r & 0xff) | ((g & 0xff) << 8) | ((b & 0xff) << 16);
     }
-    return { kind: 'luma', lut, fgWeightLut };
+    return { kind: 'luma', lut, fgWeightByteLut };
   }
 
   if (mode === 'luma') {
@@ -332,13 +408,13 @@ export function makeTargetLut(
       let t = (0.88 - lv / 255) / 0.52;
       if (t < 0) t = 0;
       else if (t > 1) t = 1;
-      fgWeightLut[l] = t;
+      fgWeightByteLut[l] = (t * 255 + 0.5) | 0;
       const r = (bgR + (fgR - bgR) * t + 0.5) | 0;
       const g = (bgG + (fgG - bgG) * t + 0.5) | 0;
       const b = (bgB + (fgB - bgB) * t + 0.5) | 0;
       lut[l] = (r & 0xff) | ((g & 0xff) << 8) | ((b & 0xff) << 16);
     }
-    return { kind: 'luma', lut, fgWeightLut };
+    return { kind: 'luma', lut, fgWeightByteLut };
   }
 
   const vx = SRC_FG[0] - SRC_BG[0];
@@ -405,8 +481,9 @@ export function recolorItemPixels(item: IconItem, paletteSpec: PaletteSpec): voi
   }
 
   const shadowMode = paletteSpec.shadow || 'neutral';
+  const useShadow = shadowMode !== 'asis' && item.hasTile && item.bgIsLight;
   let shadowLimit = -1;
-  if (shadowMode !== 'asis' && item.hasTile && item.bgIsLight) {
+  if (useShadow) {
     const lo = item.lumaBounds.lo;
     const hi = item.lumaBounds.hi;
     shadowLimit = Math.floor((lo + hi) / 2 - 0.15 * (hi - lo));
@@ -421,92 +498,153 @@ export function recolorItemPixels(item: IconItem, paletteSpec: PaletteSpec): voi
   const glowActive =
     glow.enabled &&
     (glow.intensity > 0 || glow.symbolGlow > 0 || glow.rimGlow > 0);
-  const needFgMask = glowActive && (glow.intensity > 0 || glow.symbolGlow > 0 || glow.rimGlow > 0);
-  const fgWeights = needFgMask ? new Float32Array(len) : null;
-  const isShadowMask = needFgMask ? new Uint8Array(len) : null;
+
+  const maskKey = `${paletteSpec.mode}|${paletteSpec.invert ? 1 : 0}|${useShadow ? 1 : 0}`;
+  const needBuildMasks = glowActive && (!item.fgMask || !item.shadowMask || item.maskCacheKey !== maskKey);
+
+  let fgMask: Uint8Array | null = null;
+  let shadowMask: Uint8Array | null = null;
+  if (glowActive) {
+    if (!item.fgMask || item.fgMask.length !== len) {
+      item.fgMask = new Uint8Array(len);
+    }
+    if (!item.shadowMask || item.shadowMask.length !== len) {
+      item.shadowMask = new Uint8Array(len);
+    }
+    if (needBuildMasks) {
+      item.fgMask.fill(0);
+      item.shadowMask.fill(0);
+    }
+    fgMask = item.fgMask;
+    shadowMask = item.shadowMask;
+  }
 
   if (spec.kind === 'luma') {
-    const fgWeightLut = spec.fgWeightLut;
-    for (let i = 0; i < len; i++) {
-      const px = src32[i];
-      const a = px & 0xff000000;
-      if (a === 0) {
-        dst32[i] = 0;
-        continue;
+    const fgWeightByteLut = spec.fgWeightByteLut;
+    if (needBuildMasks && fgMask && shadowMask) {
+      for (let i = 0; i < len; i++) {
+        const px = src32[i];
+        const a = px & 0xff000000;
+        if (a === 0) {
+          dst32[i] = 0;
+          continue;
+        }
+        const l = (77 * (px & 0xff) + 150 * ((px >>> 8) & 0xff) + 29 * ((px >>> 16) & 0xff)) >> 8;
+        if (l < shadowLimit && px >>> 24 < 250) {
+          dst32[i] = shadowMode === 'remove' ? 0 : shadowRgb | a;
+          shadowMask[i] = 1;
+          continue;
+        }
+        const cl = l < 0 ? 0 : l > 255 ? 255 : l;
+        dst32[i] = lut[cl] | a;
+        fgMask[i] = fgWeightByteLut[cl];
       }
-      const r = px & 0xff;
-      const g = (px >>> 8) & 0xff;
-      const b = (px >>> 16) & 0xff;
-      const l = (77 * r + 150 * g + 29 * b) >> 8;
-      if (l < shadowLimit && px >>> 24 < 250) {
-        dst32[i] = shadowMode === 'remove' ? 0 : shadowRgb | a;
-        if (isShadowMask) isShadowMask[i] = 1;
-        continue;
+      item.maskCacheKey = maskKey;
+    } else {
+      for (let i = 0; i < len; i++) {
+        const px = src32[i];
+        const a = px & 0xff000000;
+        if (a === 0) {
+          dst32[i] = 0;
+          continue;
+        }
+        const l = (77 * (px & 0xff) + 150 * ((px >>> 8) & 0xff) + 29 * ((px >>> 16) & 0xff)) >> 8;
+        if (l < shadowLimit && px >>> 24 < 250) {
+          dst32[i] = shadowMode === 'remove' ? 0 : shadowRgb | a;
+          continue;
+        }
+        dst32[i] = lut[l < 0 ? 0 : l > 255 ? 255 : l] | a;
       }
-      const cl = l < 0 ? 0 : l > 255 ? 255 : l;
-      dst32[i] = lut[cl] | a;
-      if (fgWeights) fgWeights[i] = fgWeightLut[cl];
     }
   } else {
     const { vx, vy, vz, invNorm, baseOffset } = spec;
-    for (let i = 0; i < len; i++) {
-      const px = src32[i];
-      const a = px & 0xff000000;
-      if (a === 0) {
-        dst32[i] = 0;
-        continue;
+    if (needBuildMasks && fgMask && shadowMask) {
+      for (let i = 0; i < len; i++) {
+        const px = src32[i];
+        const a = px & 0xff000000;
+        if (a === 0) {
+          dst32[i] = 0;
+          continue;
+        }
+        const r = px & 0xff;
+        const g = (px >>> 8) & 0xff;
+        const b = (px >>> 16) & 0xff;
+        if (
+          shadowLimit >= 0 &&
+          px >>> 24 < 250 &&
+          ((77 * r + 150 * g + 29 * b) >> 8) < shadowLimit
+        ) {
+          dst32[i] = shadowMode === 'remove' ? 0 : shadowRgb | a;
+          shadowMask[i] = 1;
+          continue;
+        }
+        const t = (r * vx + g * vy + b * vz - baseOffset) * invNorm;
+        if (t <= 0) {
+          dst32[i] = lut[0] | a;
+        } else if (t >= 1) {
+          dst32[i] = lut[255] | a;
+          fgMask[i] = 255;
+        } else {
+          const idx = (t * 255 + 0.5) | 0;
+          dst32[i] = lut[idx] | a;
+          fgMask[i] = idx;
+        }
       }
-      const r = px & 0xff;
-      const g = (px >>> 8) & 0xff;
-      const b = (px >>> 16) & 0xff;
-      if (
-        shadowLimit >= 0 &&
-        px >>> 24 < 250 &&
-        ((77 * r + 150 * g + 29 * b) >> 8) < shadowLimit
-      ) {
-        dst32[i] = shadowMode === 'remove' ? 0 : shadowRgb | a;
-        if (isShadowMask) isShadowMask[i] = 1;
-        continue;
-      }
-      const t = (r * vx + g * vy + b * vz - baseOffset) * invNorm;
-      if (t <= 0) {
-        dst32[i] = lut[0] | a;
-      } else if (t >= 1) {
-        dst32[i] = lut[255] | a;
-        if (fgWeights) fgWeights[i] = 1;
-      } else {
-        dst32[i] = lut[(t * 255 + 0.5) | 0] | a;
-        if (fgWeights) fgWeights[i] = t;
+      item.maskCacheKey = maskKey;
+    } else {
+      for (let i = 0; i < len; i++) {
+        const px = src32[i];
+        const a = px & 0xff000000;
+        if (a === 0) {
+          dst32[i] = 0;
+          continue;
+        }
+        const r = px & 0xff;
+        const g = (px >>> 8) & 0xff;
+        const b = (px >>> 16) & 0xff;
+        if (
+          shadowLimit >= 0 &&
+          px >>> 24 < 250 &&
+          ((77 * r + 150 * g + 29 * b) >> 8) < shadowLimit
+        ) {
+          dst32[i] = shadowMode === 'remove' ? 0 : shadowRgb | a;
+          continue;
+        }
+        const t = (r * vx + g * vy + b * vz - baseOffset) * invNorm;
+        if (t <= 0) {
+          dst32[i] = lut[0] | a;
+        } else if (t >= 1) {
+          dst32[i] = lut[255] | a;
+        } else {
+          dst32[i] = lut[(t * 255 + 0.5) | 0] | a;
+        }
       }
     }
   }
 
-  if (glowActive && fgWeights && isShadowMask) {
+  if (glowActive && fgMask && shadowMask) {
     if (!item.tileBounds) {
       item.tileBounds = computeTileBounds(src32, w, h);
     }
-    if (glow.rimGlow > 0 && !item.edgeDist) {
+    const useRim = glow.rimGlow > 0 && Boolean(item.hasTile);
+    if (useRim && !item.edgeDist) {
       item.edgeDist = computeEdgeDistance(src32, w, h);
     }
 
-    let blurredFg: Float32Array | null = null;
-    if (glow.symbolGlow > 0) {
-      const blurSrc = new Float32Array(len);
-      for (let i = 0; i < len; i++) {
-        if ((src32[i] >>> 24) >= 24 && !isShadowMask[i]) {
-          blurSrc[i] = fgWeights[i];
-        }
-      }
-      const blurRadius = Math.max(2, Math.round(Math.min(w, h) * 0.042));
-      blurredFg = blurMask(blurSrc, w, h, blurRadius);
+    const useHalo = glow.symbolGlow > 0;
+    if (useHalo) {
+      ensureHalfResBlur(item, fgMask, shadowMask, maskKey);
     }
 
     const tb = item.tileBounds;
     const spanX = Math.max(1, tb.maxX - tb.minX);
     const spanY = Math.max(1, tb.maxY - tb.minY);
+    const invSpanX = 1 / spanX;
+    const invSpanY = 1 / spanY;
     const spread = Math.max(0.25, glow.radius / 100);
     const tileStrength = Math.max(0, Math.min(1, glow.intensity / 100));
-    const symStrength = Math.max(0, Math.min(1, glow.symbolGlow / 100)) * 0.9;
+    const useTile = tileStrength > 0;
+    const symStrength = Math.max(0, Math.min(1, glow.symbolGlow / 100)) * 0.9 * 1.35;
     const rimStrength = Math.max(0, Math.min(1, glow.rimGlow / 100)) * 0.68;
 
     const gR = glow.color[0];
@@ -516,6 +654,10 @@ export function recolorItemPixels(item: IconItem, paletteSpec: PaletteSpec): voi
     const fgG = paletteSpec.dstFg[1];
     const fgB = paletteSpec.dstFg[2];
 
+    const boostR = (gR / 255) * 0.12;
+    const boostG = (gG / 255) * 0.12;
+    const boostB = (gB / 255) * 0.12;
+
     const haloR = gR * 0.45 + fgR * 0.55;
     const haloG = gG * 0.45 + fgG * 0.55;
     const haloB = gB * 0.45 + fgB * 0.55;
@@ -524,101 +666,171 @@ export function recolorItemPixels(item: IconItem, paletteSpec: PaletteSpec): voi
     const rimG = gG * 0.65 + fgG * 0.35;
     const rimB = gB * 0.65 + fgB * 0.35;
 
+    const pos = glow.position;
+    const isRimMode = pos === 'rim';
+
+    let radialLut: Float32Array | null = null;
+    const invRadialMax2 = 1 / (1.15 * 1.15);
+
+    if (useTile) {
+      if (isRimMode) {
+        const expPower = Math.max(1.2, 3.2 - spread * 1.4);
+        radialLut = _radialLut;
+        for (let k = 0; k < 512; k++) {
+          const radial = Math.sqrt(k / 511);
+          radialLut[k] = Math.pow(radial, expPower);
+        }
+        _colDx2 = ensureFloatBuf(_colDx2, w);
+        for (let x = 0; x < w; x++) {
+          const dxC = ((x - tb.minX) * invSpanX - 0.5) * 2;
+          _colDx2[x] = dxC * dxC;
+        }
+      } else {
+        let cx = 0.5;
+        let cy = 0.96;
+        let rx = 0.78 * spread;
+        let ry = 0.62 * spread;
+        if (pos === 'center') {
+          cx = 0.5;
+          cy = 0.5;
+          rx = 0.62 * spread;
+          ry = 0.62 * spread;
+        } else if (pos === 'top') {
+          cx = 0.5;
+          cy = 0.04;
+          rx = 0.78 * spread;
+          ry = 0.62 * spread;
+        } else if (pos === 'bottom-right') {
+          cx = 0.86;
+          cy = 0.9;
+          rx = 0.78 * spread;
+          ry = 0.72 * spread;
+        }
+        const neg25InvRx2 = -2.5 / (rx * rx);
+        const neg25InvRy2 = -2.5 / (ry * ry);
+
+        _colFalloffX = ensureFloatBuf(_colFalloffX, w);
+        _rowFalloffY = ensureFloatBuf(_rowFalloffY, h);
+        for (let x = 0; x < w; x++) {
+          const dx = (x - tb.minX) * invSpanX - cx;
+          _colFalloffX[x] = Math.exp(dx * dx * neg25InvRx2);
+        }
+        for (let y = 0; y < h; y++) {
+          const dy = (y - tb.minY) * invSpanY - cy;
+          _rowFalloffY[y] = Math.exp(dy * dy * neg25InvRy2);
+        }
+      }
+    }
+
     const edgeDist = item.edgeDist;
     const rimThick = Math.max(2, Math.round(Math.min(w, h) * 0.036));
-    const invRimThick2 = 1 / (rimThick * rimThick);
-
-    const pos = glow.position;
-    let cx = 0.5;
-    let cy = 0.96;
-    let rx = 0.78 * spread;
-    let ry = 0.62 * spread;
-    if (pos === 'center') {
-      cx = 0.5;
-      cy = 0.5;
-      rx = 0.62 * spread;
-      ry = 0.62 * spread;
-    } else if (pos === 'top') {
-      cx = 0.5;
-      cy = 0.04;
-      rx = 0.78 * spread;
-      ry = 0.62 * spread;
-    } else if (pos === 'bottom-right') {
-      cx = 0.86;
-      cy = 0.9;
-      rx = 0.78 * spread;
-      ry = 0.72 * spread;
+    const rimMaxD = Math.ceil(rimThick * 2.2);
+    let rimEdgeLut: Float32Array | null = null;
+    if (useRim && edgeDist) {
+      const invRimThick2 = 1 / (rimThick * rimThick);
+      _rimEdgeLut = ensureFloatBuf(_rimEdgeLut, rimMaxD + 1);
+      rimEdgeLut = _rimEdgeLut;
+      for (let d = 0; d < rimMaxD; d++) {
+        rimEdgeLut[d] = Math.exp(-(d * d) * invRimThick2);
+      }
     }
-    const invRx2 = 1 / (rx * rx);
-    const invRy2 = 1 / (ry * ry);
+
+    const blurHalf = useHalo ? item.blurHalf ?? null : null;
+    const hw = item.blurHalfW || w;
+    const hh = item.blurHalfH || h;
+    const isHalfScale = hw !== w || hh !== h;
+    const inv255 = 1 / 255;
 
     for (let y = 0; y < h; y++) {
       const row = y * w;
-      const ny = (y - tb.minY) / spanY;
-      const dy = ny - cy;
-      const dyTerm = dy * dy * invRy2;
+      const rowFalloff = useTile && !isRimMode ? _rowFalloffY[y] * tileStrength : 0;
+      const dyC = isRimMode ? ((y - tb.minY) * invSpanY - 0.5) * 2 : 0;
+      const dyC2 = dyC * dyC;
+      const bRow0 = isHalfScale ? (y >> 1) * hw : y * hw;
+      const bRow1 = isHalfScale ? Math.min(hh - 1, (y >> 1) + 1) * hw : bRow0;
+      const bBlendY = isHalfScale && (y & 1) === 1;
 
       for (let x = 0; x < w; x++) {
         const i = row + x;
         const px = dst32[i];
         const a = px & 0xff000000;
-        if (a === 0 || isShadowMask[i]) continue;
+        if (a === 0 || shadowMask[i]) continue;
 
         let r = px & 0xff;
         let g = (px >>> 8) & 0xff;
         let b = (px >>> 16) & 0xff;
 
-        const fgW = fgWeights[i];
+        const fgW = fgMask[i] * inv255;
         const bgMask = 1 - fgW;
 
-        if (tileStrength > 0 && bgMask > 0.005) {
-          const nx = (x - tb.minX) / spanX;
+        if (useTile && bgMask > 0.005) {
           let falloff = 0;
-          if (pos === 'rim') {
-            const dxC = (nx - 0.5) * 2;
-            const dyC = (ny - 0.5) * 2;
-            const radial = Math.min(1, Math.sqrt(dxC * dxC + dyC * dyC) / 1.15);
-            falloff = Math.pow(radial, Math.max(1.2, 3.2 - spread * 1.4));
+          let scaled = 0;
+          if (radialLut) {
+            const r2 = (_colDx2[x] + dyC2) * invRadialMax2;
+            const ri = r2 >= 1 ? 511 : (r2 * 511) | 0;
+            falloff = radialLut[ri];
+            scaled = tileStrength * falloff;
           } else {
-            const dx = nx - cx;
-            const dist2 = dx * dx * invRx2 + dyTerm;
-            falloff = Math.exp(-2.5 * dist2);
+            falloff = _colFalloffX[x];
+            scaled = rowFalloff * falloff;
+            falloff *= _rowFalloffY[y];
           }
 
-          const amt = Math.min(1, tileStrength * falloff) * bgMask;
+          const amt = (scaled < 1 ? scaled : 1) * bgMask;
           if (amt > 0.002) {
-            r = r + (gR - r) * amt;
-            g = g + (gG - g) * amt;
-            b = b + (gB - b) * amt;
+            r += (gR - r) * amt;
+            g += (gG - g) * amt;
+            b += (gB - b) * amt;
 
-            const boost = amt * falloff * 0.2;
-            if (boost > 0.002) {
-              r += (255 - r) * boost * (gR / 255) * 0.6;
-              g += (255 - g) * boost * (gG / 255) * 0.6;
-              b += (255 - b) * boost * (gB / 255) * 0.6;
+            const boost = amt * falloff;
+            if (boost > 0.015) {
+              r += (255 - r) * boost * boostR;
+              g += (255 - g) * boost * boostG;
+              b += (255 - b) * boost * boostB;
             }
           }
         }
 
-        if (blurredFg && symStrength > 0) {
-          const halo = Math.max(0, blurredFg[i] - fgW * 0.72);
+        if (blurHalf) {
+          let bVal: number;
+          if (isHalfScale) {
+            const hx0 = x >> 1;
+            if ((x & 1) === 1) {
+              const hx1 = hx0 + 1 < hw ? hx0 + 1 : hx0;
+              if (bBlendY) {
+                bVal = (blurHalf[bRow0 + hx0] + blurHalf[bRow0 + hx1] + blurHalf[bRow1 + hx0] + blurHalf[bRow1 + hx1]) * 0.25;
+              } else {
+                bVal = (blurHalf[bRow0 + hx0] + blurHalf[bRow0 + hx1]) * 0.5;
+              }
+            } else if (bBlendY) {
+              bVal = (blurHalf[bRow0 + hx0] + blurHalf[bRow1 + hx0]) * 0.5;
+            } else {
+              bVal = blurHalf[bRow0 + hx0];
+            }
+          } else {
+            bVal = blurHalf[bRow0 + x];
+          }
+          const halo = bVal * inv255 - fgW * 0.72;
           if (halo > 0.005) {
-            const hAmt = Math.min(1, halo * symStrength * 1.35) * (1 - fgW * 0.5);
-            r = r + (haloR - r) * hAmt;
-            g = g + (haloG - g) * hAmt;
-            b = b + (haloB - b) * hAmt;
+            const rawH = halo * symStrength;
+            const hAmt = (rawH < 1 ? rawH : 1) * (1 - fgW * 0.5);
+            r += (haloR - r) * hAmt;
+            g += (haloG - g) * hAmt;
+            b += (haloB - b) * hAmt;
           }
         }
 
-        if (rimStrength > 0 && edgeDist && item.hasTile && (src32[i] >>> 24) >= 200) {
+        if (rimEdgeLut && edgeDist && src32[i] >>> 24 >= 200) {
           const d = edgeDist[i];
-          if (d < rimThick * 2.2) {
-            const rimF = Math.exp(-(d * d) * invRimThick2) * (1 - fgW * 0.75);
-            const rAmt = Math.min(1, rimStrength * rimF);
+          if (d < rimMaxD) {
+            const rimF = rimEdgeLut[d] * (1 - fgW * 0.75);
+            const rawR = rimStrength * rimF;
+            const rAmt = rawR < 1 ? rawR : 1;
             if (rAmt > 0.004) {
-              r = r + (rimR - r) * rAmt;
-              g = g + (rimG - g) * rAmt;
-              b = b + (rimB - b) * rAmt;
+              r += (rimR - r) * rAmt;
+              g += (rimG - g) * rAmt;
+              b += (rimB - b) * rAmt;
             }
           }
         }

@@ -88,6 +88,13 @@ export interface IconItem {
   edgeDist?: Uint8Array;
   bgIsLight?: boolean;
   hasTile?: boolean;
+  maskCacheKey?: string;
+  fgMask?: Uint8Array;
+  shadowMask?: Uint8Array;
+  blurHalf?: Uint8Array;
+  blurHalfW?: number;
+  blurHalfH?: number;
+  blurCacheKey?: string;
 }
 
 export interface PendingImageTask {
