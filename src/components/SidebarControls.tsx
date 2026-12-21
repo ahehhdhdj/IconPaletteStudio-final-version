@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type {
   GlowBlendMode,
   GlowPosition,
+  IconItem,
+  PaletteSpec,
   PolarityMode,
   PresetPalette,
   RecolorMode,
@@ -9,7 +11,9 @@ import type {
   UiPrefs,
 } from '../types/icon';
 import { normalizeHex } from '../utils/recolorEngine';
+import { initScrollGuard, isScrollActiveOrFast } from '../utils/scrollGuard';
 import { QUICK_THEMES } from '../utils/themePresets';
+import { LiveIconPreview } from './LiveIconPreview';
 
 const ACCENT_OPTIONS = ['#4f6280', '#3b7365', '#8c3b4c', '#8a6b43'];
 
@@ -416,6 +420,13 @@ interface SidebarControlsProps {
   onLoadDemo: () => void;
   onDropFiles: (files: File[]) => void;
   statusText: string;
+  previewItem: IconItem | null;
+  previewIndex: number;
+  iconCount: number;
+  liveSpec: PaletteSpec;
+  hasUnappliedChanges: boolean;
+  onPreviewPrev: () => void;
+  onPreviewNext: () => void;
 }
 
 export const SidebarControls: React.FC<SidebarControlsProps> = ({
@@ -479,16 +490,147 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   onLoadDemo,
   onDropFiles,
   statusText,
+  previewItem,
+  previewIndex,
+  iconCount,
+  liveSpec,
+  hasUnappliedChanges,
+  onPreviewPrev,
+  onPreviewNext,
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const [glowAdvOpen, setGlowAdvOpen] = useState(false);
+
+  // Invisible scroll-velocity & vertical-swipe guard against accidental touch edits
+  const rangeTouchRef = useRef<{
+    el: HTMLInputElement | null;
+    startX: number;
+    startY: number;
+    initialValue: string;
+    blocked: boolean;
+  }>({
+    el: null,
+    startX: 0,
+    startY: 0,
+    initialValue: '',
+    blocked: false,
+  });
+
+  const rangeClearTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    initScrollGuard();
+    return () => {
+      if (rangeClearTimerRef.current !== null) {
+        window.clearTimeout(rangeClearTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleTouchStartCapture = (e: React.TouchEvent<HTMLElement>) => {
+    if (rangeClearTimerRef.current !== null) {
+      window.clearTimeout(rangeClearTimerRef.current);
+      rangeClearTimerRef.current = null;
+    }
+    const target = e.target;
+    if (target instanceof HTMLInputElement && target.type === 'range') {
+      const touch = e.touches[0];
+      rangeTouchRef.current = {
+        el: target,
+        startX: touch ? touch.clientX : 0,
+        startY: touch ? touch.clientY : 0,
+        initialValue: target.value,
+        blocked: isScrollActiveOrFast(),
+      };
+    }
+  };
+
+  const handleTouchMoveCapture = (e: React.TouchEvent<HTMLElement>) => {
+    const st = rangeTouchRef.current;
+    if (!st.el || !e.touches[0]) return;
+    if (!st.blocked) {
+      const dx = Math.abs(e.touches[0].clientX - st.startX);
+      const dy = Math.abs(e.touches[0].clientY - st.startY);
+      if (isScrollActiveOrFast() || (dy > 8 && dy > dx * 1.15)) {
+        st.blocked = true;
+        st.el.value = st.initialValue;
+      }
+    }
+  };
+
+  const handleTouchEndCapture = () => {
+    if (rangeClearTimerRef.current !== null) {
+      window.clearTimeout(rangeClearTimerRef.current);
+      rangeClearTimerRef.current = null;
+    }
+    if (rangeTouchRef.current.blocked) {
+      rangeClearTimerRef.current = window.setTimeout(() => {
+        rangeClearTimerRef.current = null;
+        rangeTouchRef.current.el = null;
+        rangeTouchRef.current.blocked = false;
+      }, 80);
+    } else {
+      rangeTouchRef.current.el = null;
+      rangeTouchRef.current.blocked = false;
+    }
+  };
+
+  const handleClickCapture = (e: React.MouseEvent<HTMLElement>) => {
+    if (!isScrollActiveOrFast()) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, select, input')) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+
+  const handleChangeCapture = (e: React.FormEvent<HTMLElement>) => {
+    const target = e.target;
+    const st = rangeTouchRef.current;
+    if (target instanceof HTMLInputElement && target.type === 'range') {
+      if ((st.el === target && st.blocked) || isScrollActiveOrFast()) {
+        if (st.el === target) {
+          target.value = st.initialValue;
+        }
+        e.stopPropagation();
+      }
+      return;
+    }
+    if (
+      (target instanceof HTMLSelectElement ||
+        (target instanceof HTMLInputElement && target.type === 'color')) &&
+      isScrollActiveOrFast()
+    ) {
+      e.stopPropagation();
+    }
+  };
 
   const sidebarQuickThemes = QUICK_THEMES.filter((t) =>
     ['amoled', 'white', 'mint', 'crimson'].includes(t.id)
   );
 
   return (
-    <aside className="card">
+    <aside
+      className="card"
+      onTouchStartCapture={handleTouchStartCapture}
+      onTouchMoveCapture={handleTouchMoveCapture}
+      onTouchEndCapture={handleTouchEndCapture}
+      onTouchCancelCapture={handleTouchEndCapture}
+      onClickCapture={handleClickCapture}
+      onChangeCapture={handleChangeCapture}
+    >
+      <LiveIconPreview
+        sourceItem={previewItem}
+        sourceIndex={previewIndex}
+        totalCount={iconCount}
+        shape={uiPrefs.shape}
+        spec={liveSpec}
+        hasUnappliedChanges={hasUnappliedChanges}
+        onPrev={onPreviewPrev}
+        onNext={onPreviewNext}
+        onApplyAll={onRecolorNow}
+      />
+
       <div className="ui-bar">
         <div className="ui-bar-top">
           <span style={{ color: 'var(--muted)', fontWeight: 600 }}>Тема:</span>

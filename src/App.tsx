@@ -209,6 +209,8 @@ export function App() {
   const [gridClass, setGridClass] = useState<GridBg>('bg-checker');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [statusText, setStatusText] = useState('');
+  const [previewIndex, setPreviewIndex] = useState(0);
+  const [appliedSpecKey, setAppliedSpecKey] = useState('');
 
   const [activeTab, setActiveTab] = useState<AppTab>('studio');
   const [systemPrefersLight, setSystemPrefersLight] = useState<boolean>(() => {
@@ -220,9 +222,7 @@ export function App() {
   const mtzInnerIconsZipRef = useRef<JSZip | null>(null);
   const mtzIconsEntryPathRef = useRef<string | null>(null);
   const webMtzDirHandleRef = useRef<Awaited<ReturnType<typeof loadWebMtzDirHandle>>>(null);
-  const recolorRafRef = useRef<number | null>(null);
   const bgFlushTimerRef = useRef<number | null>(null);
-  const pendingSpecRef = useRef<PaletteSpec | null>(null);
   const latestSpecRef = useRef<PaletteSpec | null>(null);
   const visibleIdsRef = useRef<Set<string>>(new Set());
 
@@ -419,13 +419,9 @@ export function App() {
 
   const runRecolor = useCallback(
     (targetItems: IconItem[], spec: PaletteSpec, visibleOnly = false, force = false) => {
-      if (recolorRafRef.current !== null) {
-        window.cancelAnimationFrame(recolorRafRef.current);
-        recolorRafRef.current = null;
-      }
       cancelBackgroundFlush();
-      pendingSpecRef.current = null;
       latestSpecRef.current = spec;
+      setAppliedSpecKey(makePaletteSpecKey(spec));
 
       const t0 = performance.now();
       const visIds = visibleIdsRef.current;
@@ -462,169 +458,115 @@ export function App() {
     [cancelBackgroundFlush, scheduleBackgroundFlush]
   );
 
-  const scheduleRecolor = useCallback(
-    (spec: PaletteSpec) => {
-      pendingSpecRef.current = spec;
-      latestSpecRef.current = spec;
-      if (recolorRafRef.current !== null) return;
-      recolorRafRef.current = window.requestAnimationFrame(() => {
-        recolorRafRef.current = null;
-        const nextSpec = pendingSpecRef.current;
-        pendingSpecRef.current = null;
-        if (nextSpec) {
-          runRecolor(itemsRef.current, nextSpec, true, false);
-        }
-      });
-    },
-    [runRecolor]
-  );
-
   useEffect(() => {
     return () => {
-      if (recolorRafRef.current !== null) {
-        window.cancelAnimationFrame(recolorRafRef.current);
-      }
       cancelBackgroundFlush();
     };
   }, [cancelBackgroundFlush]);
 
+  // All live edits update only the 1-icon preview immediately; full grid updates on "Окрасить все"
   const handleBgPickerChange = (hex: string) => {
     const norm = normalizeHex(hex) || hex;
     setBgHex(norm);
     setBgText(norm);
-    scheduleRecolor(buildSpec({ bgHex: norm }));
   };
 
   const handleFgPickerChange = (hex: string) => {
     const norm = normalizeHex(hex) || hex;
     setFgHex(norm);
     setFgText(norm);
-    scheduleRecolor(buildSpec({ fgHex: norm }));
   };
 
   const handleBgTextChange = (text: string) => {
     setBgText(text);
     const norm = normalizeHex(text);
-    if (norm) {
-      setBgHex(norm);
-      scheduleRecolor(buildSpec({ bgHex: norm }));
-    }
+    if (norm) setBgHex(norm);
   };
 
   const handleFgTextChange = (text: string) => {
     setFgText(text);
     const norm = normalizeHex(text);
-    if (norm) {
-      setFgHex(norm);
-      scheduleRecolor(buildSpec({ fgHex: norm }));
-    }
+    if (norm) setFgHex(norm);
   };
 
   const handleGlowEnabledChange = (enabled: boolean) => {
     setGlowEnabled(enabled);
-    runRecolor(itemsRef.current, buildSpec({ glowEnabled: enabled }), true, false);
   };
 
   const handleGlowColorPickerChange = (hex: string) => {
     const norm = normalizeHex(hex) || hex;
     setGlowColorHex(norm);
     setGlowColorText(norm);
-    scheduleRecolor(buildSpec({ glowColorHex: norm }));
   };
 
   const handleGlowColorTextChange = (text: string) => {
     setGlowColorText(text);
     const norm = normalizeHex(text);
-    if (norm) {
-      setGlowColorHex(norm);
-      scheduleRecolor(buildSpec({ glowColorHex: norm }));
-    }
+    if (norm) setGlowColorHex(norm);
   };
 
   const handleGlowPositionChange = (pos: GlowPosition) => {
     setGlowPosition(pos);
-    runRecolor(itemsRef.current, buildSpec({ glowPosition: pos }), true, false);
   };
 
   const handleGlowIntensityChange = (val: number) => {
     setGlowIntensity(val);
-    scheduleRecolor(buildSpec({ glowIntensity: val }));
   };
 
   const handleGlowRadiusChange = (val: number) => {
     setGlowRadius(val);
-    scheduleRecolor(buildSpec({ glowRadius: val }));
   };
 
   const handleSymbolGlowChange = (val: number) => {
     setSymbolGlow(val);
-    scheduleRecolor(buildSpec({ symbolGlow: val }));
   };
 
   const handleRimGlowChange = (val: number) => {
     setRimGlow(val);
-    scheduleRecolor(buildSpec({ rimGlow: val }));
   };
 
   const handleGlowUseSecondColorChange = (enabled: boolean) => {
     setGlowUseSecondColor(enabled);
-    runRecolor(
-      itemsRef.current,
-      buildSpec({ glowUseSecondColor: enabled }),
-      true,
-      false
-    );
   };
 
   const handleGlowSecondColorPickerChange = (hex: string) => {
     const norm = normalizeHex(hex) || hex;
     setGlowSecondColorHex(norm);
     setGlowSecondColorText(norm);
-    scheduleRecolor(buildSpec({ glowSecondColorHex: norm }));
   };
 
   const handleGlowSecondColorTextChange = (text: string) => {
     setGlowSecondColorText(text);
     const norm = normalizeHex(text);
-    if (norm) {
-      setGlowSecondColorHex(norm);
-      scheduleRecolor(buildSpec({ glowSecondColorHex: norm }));
-    }
+    if (norm) setGlowSecondColorHex(norm);
   };
 
   const handleGlowSoftnessChange = (val: number) => {
     setGlowSoftness(val);
-    scheduleRecolor(buildSpec({ glowSoftness: val }));
   };
 
   const handleGlowCenterFillChange = (val: number) => {
     setGlowCenterFill(val);
-    scheduleRecolor(buildSpec({ glowCenterFill: val }));
   };
 
   const handleGlowOffsetXChange = (val: number) => {
     setGlowOffsetX(val);
-    scheduleRecolor(buildSpec({ glowOffsetX: val }));
   };
 
   const handleGlowOffsetYChange = (val: number) => {
     setGlowOffsetY(val);
-    scheduleRecolor(buildSpec({ glowOffsetY: val }));
   };
 
   const handleGlowRimThicknessChange = (val: number) => {
     setGlowRimThickness(val);
-    scheduleRecolor(buildSpec({ glowRimThickness: val }));
   };
 
   const handleGlowCoreBoostChange = (val: number) => {
     setGlowCoreBoost(val);
-    scheduleRecolor(buildSpec({ glowCoreBoost: val }));
   };
 
   const handleGlowBlendChange = (blend: GlowBlendMode) => {
     setGlowBlend(blend);
-    runRecolor(itemsRef.current, buildSpec({ glowBlend: blend }), true, false);
   };
 
   const handleResetGlowAdvanced = () => {
@@ -635,20 +577,6 @@ export function App() {
     setGlowRimThickness(36);
     setGlowCoreBoost(50);
     setGlowBlend('normal');
-    runRecolor(
-      itemsRef.current,
-      buildSpec({
-        glowSoftness: 69,
-        glowCenterFill: 0,
-        glowOffsetX: 0,
-        glowOffsetY: 0,
-        glowRimThickness: 36,
-        glowCoreBoost: 50,
-        glowBlend: 'normal',
-      }),
-      true,
-      false
-    );
   };
 
   const handleApplyPreset = (preset: PresetPalette) => {
@@ -696,33 +624,6 @@ export function App() {
       setGlowRimThickness(nextRimThick);
       setGlowCoreBoost(nextCoreBoost);
       setGlowBlend(nextBlend);
-      runRecolor(
-        itemsRef.current,
-        buildSpec({
-          bgHex: nBg,
-          fgHex: nFg,
-          glowEnabled: preset.glow.enabled,
-          glowColorHex: nGlow,
-          glowPosition: nextPos,
-          glowIntensity: nextInt,
-          glowRadius: nextRad,
-          symbolGlow: nextSym,
-          rimGlow: nextRim,
-          glowUseSecondColor: nextUseSecond,
-          glowSecondColorHex: nextSecondHex,
-          glowSoftness: nextSoftness,
-          glowCenterFill: nextCenterFill,
-          glowOffsetX: nextOx,
-          glowOffsetY: nextOy,
-          glowRimThickness: nextRimThick,
-          glowCoreBoost: nextCoreBoost,
-          glowBlend: nextBlend,
-        }),
-        true,
-        false
-      );
-    } else {
-      runRecolor(itemsRef.current, buildSpec({ bgHex: nBg, fgHex: nFg }), true, false);
     }
   };
 
@@ -733,7 +634,6 @@ export function App() {
     setBgText(nBg);
     setFgHex(nFg);
     setFgText(nFg);
-    runRecolor(itemsRef.current, buildSpec({ bgHex: nBg, fgHex: nFg }), true, false);
   };
 
   const handleRecolorNow = () => {
@@ -746,17 +646,14 @@ export function App() {
 
   const handleModeChange = (nextMode: RecolorMode) => {
     setMode(nextMode);
-    runRecolor(itemsRef.current, buildSpec({ mode: nextMode }), true, false);
   };
 
   const handlePolarityChange = (nextPolarity: PolarityMode) => {
     setPolarity(nextPolarity);
-    runRecolor(itemsRef.current, buildSpec({ polarity: nextPolarity }), true, false);
   };
 
   const handleShadowChange = (nextShadow: ShadowMode) => {
     setShadow(nextShadow);
-    runRecolor(itemsRef.current, buildSpec({ shadow: nextShadow }), true, false);
   };
 
   const handleFilesSelected = useCallback(
@@ -798,6 +695,7 @@ export function App() {
       if (addedCount > 0) {
         const spec = buildSpec();
         latestSpecRef.current = spec;
+        setAppliedSpecKey(makePaletteSpecKey(spec));
         const firstPass = Math.min(nextList.length, 24);
         for (let i = 0; i < firstPass; i++) {
           recolorItemPixels(nextList[i], spec);
@@ -837,6 +735,7 @@ export function App() {
     }
     const spec = buildSpec();
     latestSpecRef.current = spec;
+    setAppliedSpecKey(makePaletteSpecKey(spec));
     for (let i = 0; i < nextList.length; i++) {
       recolorItemPixels(nextList[i], spec);
     }
@@ -1168,6 +1067,12 @@ export function App() {
 
   const hasAnyBackup = batchPhotoOpen && items.some((item) => hasOriginalIconBackup(item));
 
+  const liveSpec = buildSpec();
+  const liveSpecKey = makePaletteSpecKey(liveSpec);
+  const hasUnappliedChanges = items.length > 0 && appliedSpecKey !== liveSpecKey;
+  const safePreviewIndex = items.length > 0 ? Math.min(previewIndex, items.length - 1) : 0;
+  const previewItem = items[safePreviewIndex] ?? null;
+
   const selectedItem = selectedId
     ? items.find((item) => item.id === selectedId) ?? null
     : null;
@@ -1297,6 +1202,19 @@ export function App() {
             onLoadDemo={handleLoadDemo}
             onDropFiles={(dropped) => handleFilesSelected(dropped, false)}
             statusText={statusText}
+            previewItem={previewItem}
+            previewIndex={safePreviewIndex}
+            iconCount={items.length}
+            liveSpec={liveSpec}
+            hasUnappliedChanges={hasUnappliedChanges}
+            onPreviewPrev={() => {
+              if (!items.length) return;
+              setPreviewIndex((i) => (i - 1 + items.length) % items.length);
+            }}
+            onPreviewNext={() => {
+              if (!items.length) return;
+              setPreviewIndex((i) => (i + 1) % items.length);
+            }}
           />
 
           <IconGridPanel

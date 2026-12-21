@@ -1173,6 +1173,99 @@ body.ui-light .wp-preview-scrim {
   color: var(--text);
 }
 
+.live-preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+}
+
+.live-preview-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.live-preview-frame {
+  width: 68px;
+  height: 68px;
+  margin: 0;
+  border: 1px solid var(--border);
+}
+
+.live-preview-canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.live-preview-empty {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.live-preview-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.live-nav-btn {
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.live-preview-idx {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: var(--muted);
+  min-width: 26px;
+  text-align: center;
+}
+
+.live-preview-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.live-preview-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.live-preview-meta {
+  margin-top: 0;
+  font-size: 11px;
+}
+
+.live-preview-actions {
+  margin-top: 4px;
+}
+
 input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
@@ -1182,6 +1275,7 @@ input[type="range"] {
   background: var(--border-strong);
   cursor: pointer;
   margin: 4px 0;
+  touch-action: pan-y;
 }
 
 input[type="range"]::-webkit-slider-thumb {
