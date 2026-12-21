@@ -8,8 +8,9 @@ import type {
   UiPrefs,
 } from '../types/icon';
 import { normalizeHex } from '../utils/recolorEngine';
+import { QUICK_THEMES } from '../utils/themePresets';
 
-const ACCENT_OPTIONS = ['#7c5cff', '#10b981', '#f59e0b', '#ec4899'];
+const ACCENT_OPTIONS = ['#4f6280', '#3b7365', '#8c3b4c', '#8a6b43'];
 
 const PRESETS: PresetPalette[] = [
   {
@@ -147,51 +148,107 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
 
+  const sidebarQuickThemes = QUICK_THEMES.filter((t) =>
+    ['amoled', 'white', 'mint', 'crimson'].includes(t.id)
+  );
+
   return (
     <aside className="card">
       <div className="ui-bar">
-        <span style={{ color: 'var(--muted)', fontWeight: 600 }}>Интерфейс:</span>
-        <button
-          type="button"
-          className={`ui-pill${isLightActive ? ' active' : ''}`}
-          onClick={() => {
-            const nextLight = !isLightActive;
-            onUpdateUiPrefs({
-              light: nextLight,
-              themeMode: nextLight ? 'light' : 'dark',
-            });
-          }}
-        >
-          {isLightActive ? 'Дневная тема' : 'Ночная тема'}
-        </button>
-        <button
-          type="button"
-          className={`ui-pill${uiPrefs.compact ? ' active' : ''}`}
-          onClick={() => onUpdateUiPrefs({ compact: !uiPrefs.compact })}
-        >
-          Компактно
-        </button>
-        <div className="ui-accent-row" title="Цвет акцента UI">
-          {ACCENT_OPTIONS.map((accent) => {
-            const currentAccent = isLightActive
-              ? uiPrefs.themeVariants.dayAccent
-              : uiPrefs.themeVariants.nightAccent;
+        <div className="ui-bar-top">
+          <span style={{ color: 'var(--muted)', fontWeight: 600 }}>Тема:</span>
+          <button
+            type="button"
+            className={`ui-pill${isLightActive ? ' active' : ''}`}
+            onClick={() => {
+              const nextLight = !isLightActive;
+              onUpdateUiPrefs({
+                light: nextLight,
+                themeMode: nextLight ? 'light' : 'dark',
+              });
+            }}
+          >
+            {isLightActive ? 'Дневная' : 'Ночная'}
+          </button>
+          <button
+            type="button"
+            className={`ui-pill${uiPrefs.compact ? ' active' : ''}`}
+            onClick={() => onUpdateUiPrefs({ compact: !uiPrefs.compact })}
+          >
+            Компактно
+          </button>
+          <div className="ui-accent-row" title="Цвет акцента UI" style={{ marginLeft: 'auto' }}>
+            {ACCENT_OPTIONS.map((accent) => {
+              const currentAccent = isLightActive
+                ? uiPrefs.themeVariants.dayAccent
+                : uiPrefs.themeVariants.nightAccent;
+              return (
+                <button
+                  key={accent}
+                  type="button"
+                  className={`accent-dot${currentAccent === accent ? ' active-dot' : ''}`}
+                  style={{ background: accent }}
+                  aria-label={`Цвет акцента ${accent}`}
+                  onClick={() =>
+                    onUpdateUiPrefs({
+                      accent,
+                      themeVariants: isLightActive
+                        ? { ...uiPrefs.themeVariants, dayAccent: accent }
+                        : { ...uiPrefs.themeVariants, nightAccent: accent },
+                    })
+                  }
+                />
+              );
+            })}
+          </div>
+        </div>
+        <div className="quick-theme-strip">
+          {sidebarQuickThemes.map((qt) => {
+            const active =
+              (qt.mode === 'dark' &&
+                !isLightActive &&
+                uiPrefs.themeVariants.nightPreset === qt.nightPreset) ||
+              (qt.mode === 'light' &&
+                isLightActive &&
+                uiPrefs.themeVariants.dayPreset === qt.dayPreset);
             return (
               <button
-                key={accent}
+                key={qt.id}
                 type="button"
-                className={`accent-dot${currentAccent === accent ? ' active-dot' : ''}`}
-                style={{ background: accent }}
-                aria-label={`Цвет акцента ${accent}`}
-                onClick={() =>
-                  onUpdateUiPrefs({
-                    accent,
-                    themeVariants: isLightActive
-                      ? { ...uiPrefs.themeVariants, dayAccent: accent }
-                      : { ...uiPrefs.themeVariants, nightAccent: accent },
-                  })
-                }
-              />
+                className={`ui-pill quick-theme-pill${active ? ' active' : ''}`}
+                onClick={() => {
+                  if (qt.mode === 'dark' && qt.nightPreset) {
+                    onUpdateUiPrefs({
+                      themeMode: 'dark',
+                      light: false,
+                      accent: qt.accent,
+                      themeVariants: {
+                        ...uiPrefs.themeVariants,
+                        nightPreset: qt.nightPreset,
+                        nightAccent: qt.accent,
+                      },
+                    });
+                  } else if (qt.mode === 'light' && qt.dayPreset) {
+                    onUpdateUiPrefs({
+                      themeMode: 'light',
+                      light: true,
+                      accent: qt.accent,
+                      themeVariants: {
+                        ...uiPrefs.themeVariants,
+                        dayPreset: qt.dayPreset,
+                        dayAccent: qt.accent,
+                      },
+                    });
+                  }
+                }}
+              >
+                <span
+                  className="mini-theme-dot"
+                  style={{ background: qt.accent }}
+                  aria-hidden="true"
+                />
+                {qt.label}
+              </button>
             );
           })}
         </div>

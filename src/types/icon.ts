@@ -7,14 +7,33 @@ export type GlowPosition = 'bottom' | 'center' | 'top' | 'bottom-right' | 'rim';
 
 export type AppTab = 'studio' | 'settings';
 export type ThemeMode = 'dark' | 'light' | 'system';
-export type NightThemePresetId = 'midnight' | 'graphite' | 'amoled';
-export type DayThemePresetId = 'frost' | 'paper' | 'pure';
+export type NightThemePresetId =
+  | 'midnight'
+  | 'graphite'
+  | 'amoled'
+  | 'mint-dark'
+  | 'crimson-dark';
+export type DayThemePresetId =
+  | 'frost'
+  | 'paper'
+  | 'pure'
+  | 'mint-light'
+  | 'crimson-light';
 
 export interface ThemeVariantPrefs {
   nightPreset: NightThemePresetId;
   nightAccent: string;
   dayPreset: DayThemePresetId;
   dayAccent: string;
+}
+
+export interface WallpaperPrefs {
+  enabled: boolean;
+  hasImage: boolean;
+  fileName: string;
+  blur: number; // 0..40 px
+  dim: number; // 0..90 %
+  surfaceOpacity: number; // 55..100 %
 }
 
 export interface MtzExportPrefs {
@@ -32,6 +51,7 @@ export interface UiPrefs {
   shape: IconShape;
   themeVariants: ThemeVariantPrefs;
   mtzExport: MtzExportPrefs;
+  wallpaper: WallpaperPrefs;
 }
 
 export interface LumaBounds {

@@ -1,16 +1,19 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import type {
   DayThemePresetId,
   IconShape,
   NightThemePresetId,
   ThemeMode,
   UiPrefs,
+  WallpaperPrefs,
 } from '../types/icon';
 import { isNativeAndroid, supportsWebDirectorySavePicker } from '../utils/nativeFolderPicker';
 import {
   DAY_THEME_PRESETS,
   NIGHT_THEME_PRESETS,
+  QUICK_THEMES,
   THEME_ACCENT_SWATCHES,
+  type QuickThemeItem,
 } from '../utils/themePresets';
 
 interface SettingsPanelProps {
@@ -19,13 +22,28 @@ interface SettingsPanelProps {
   onPickMtzFolder: () => void;
   onClearMtzFolder: () => void;
   onExportMtzNow: () => void;
+  wallpaperUrl: string | null;
+  onUploadWallpaper: (file: File) => void;
+  onClearWallpaper: () => void;
   hasIcons: boolean;
   iconCount: number;
   statusText: string;
 }
 
-const NIGHT_KEYS: NightThemePresetId[] = ['midnight', 'graphite', 'amoled'];
-const DAY_KEYS: DayThemePresetId[] = ['frost', 'paper', 'pure'];
+const NIGHT_KEYS: NightThemePresetId[] = [
+  'midnight',
+  'graphite',
+  'amoled',
+  'mint-dark',
+  'crimson-dark',
+];
+const DAY_KEYS: DayThemePresetId[] = [
+  'frost',
+  'paper',
+  'pure',
+  'mint-light',
+  'crimson-light',
+];
 
 const SHAPE_OPTIONS: Array<{ value: IconShape; label: string }> = [
   { value: 'shape-rounded', label: 'Скруглённая' },
@@ -39,22 +57,61 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onPickMtzFolder,
   onClearMtzFolder,
   onExportMtzNow,
+  wallpaperUrl,
+  onUploadWallpaper,
+  onClearWallpaper,
   hasIcons,
   iconCount,
   statusText,
 }) => {
+  const wallpaperInputRef = useRef<HTMLInputElement>(null);
   const nativeAndroid = isNativeAndroid();
   const webDirSupported = supportsWebDirectorySavePicker();
   const folderSelectionSupported = nativeAndroid || webDirSupported;
 
-  const { mtzExport, themeVariants, themeMode } = uiPrefs;
+  const { mtzExport, themeVariants, themeMode, wallpaper } = uiPrefs;
   const hasSelectedFolder = Boolean(mtzExport.folderName);
+
+  const updateWallpaper = (patch: Partial<WallpaperPrefs>) => {
+    onUpdateUiPrefs({
+      wallpaper: {
+        ...wallpaper,
+        ...patch,
+      },
+    });
+  };
 
   const handleThemeModeChange = (mode: ThemeMode) => {
     onUpdateUiPrefs({
       themeMode: mode,
       light: mode === 'light',
     });
+  };
+
+  const handleApplyQuickTheme = (qt: QuickThemeItem) => {
+    if (qt.mode === 'dark' && qt.nightPreset) {
+      onUpdateUiPrefs({
+        themeMode: 'dark',
+        light: false,
+        accent: qt.accent,
+        themeVariants: {
+          ...themeVariants,
+          nightPreset: qt.nightPreset,
+          nightAccent: qt.accent,
+        },
+      });
+    } else if (qt.mode === 'light' && qt.dayPreset) {
+      onUpdateUiPrefs({
+        themeMode: 'light',
+        light: true,
+        accent: qt.accent,
+        themeVariants: {
+          ...themeVariants,
+          dayPreset: qt.dayPreset,
+          dayAccent: qt.accent,
+        },
+      });
+    }
   };
 
   const handleNightPresetChange = (nightPreset: NightThemePresetId) => {
@@ -126,7 +183,130 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     <section className="settings-shell" aria-label="Настройки приложения">
       <div className="settings-grid">
         <div className="card">
-          <div className="card-title">Сохранение MTZ в папку</div>
+          <div className="card-title">Фон и свои обои</div>
+
+          <div className="color-box">
+            <div className="color-top">
+              <span>Свои обои приложения</span>
+              {wallpaperUrl && (
+                <button
+                  type="button"
+                  className={`ui-pill${wallpaper.enabled ? ' active' : ''}`}
+                  onClick={() => updateWallpaper({ enabled: !wallpaper.enabled })}
+                >
+                  {wallpaper.enabled ? 'Вкл' : 'Выкл'}
+                </button>
+              )}
+            </div>
+
+            {wallpaperUrl ? (
+              <div className="wp-preview-wrap">
+                <img
+                  src={wallpaperUrl}
+                  alt="Предпросмотр обоев"
+                  className="wp-preview-img"
+                  style={{
+                    filter: `blur(${Math.round(wallpaper.blur * 0.35)}px)`,
+                  }}
+                />
+                <div
+                  className="wp-preview-scrim"
+                  style={{ opacity: Math.max(0, Math.min(0.92, wallpaper.dim / 100)) }}
+                />
+                <div className="wp-preview-meta">
+                  <span className="wp-preview-name">{wallpaper.fileName || 'Обои'}</span>
+                </div>
+              </div>
+            ) : (
+              <div className="settings-path-box">
+                Обои не выбраны. Загрузите любое фото или картинку, чтобы поставить её фоном
+                приложения.
+              </div>
+            )}
+
+            <div className="btn-row" style={{ marginTop: 10 }}>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  if (wallpaperInputRef.current) {
+                    wallpaperInputRef.current.value = '';
+                    wallpaperInputRef.current.click();
+                  }
+                }}
+              >
+                {wallpaperUrl ? 'Заменить обои' : 'Загрузить обои'}
+              </button>
+              <input
+                ref={wallpaperInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) onUploadWallpaper(file);
+                }}
+              />
+              {wallpaperUrl && (
+                <button type="button" className="danger-btn" onClick={onClearWallpaper}>
+                  Убрать обои
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="color-box">
+            <div className="glow-sliders" style={{ marginTop: 0 }}>
+              <div className="glow-slider-row">
+                <div className="glow-slider-head">
+                  <span>Размытие фона</span>
+                  <span className="glow-slider-val">{wallpaper.blur} px</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={40}
+                  value={wallpaper.blur}
+                  onChange={(e) => updateWallpaper({ blur: Number(e.target.value) })}
+                />
+              </div>
+
+              <div className="glow-slider-row">
+                <div className="glow-slider-head">
+                  <span>Затемнение фона</span>
+                  <span className="glow-slider-val">{wallpaper.dim}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={90}
+                  value={wallpaper.dim}
+                  onChange={(e) => updateWallpaper({ dim: Number(e.target.value) })}
+                />
+              </div>
+
+              <div className="glow-slider-row">
+                <div className="glow-slider-head">
+                  <span>Плотность панелей</span>
+                  <span className="glow-slider-val">{wallpaper.surfaceOpacity}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={55}
+                  max={100}
+                  value={wallpaper.surfaceOpacity}
+                  onChange={(e) => updateWallpaper({ surfaceOpacity: Number(e.target.value) })}
+                />
+              </div>
+            </div>
+            <div className="sub" style={{ marginTop: 8 }}>
+              При уменьшении плотности карточки становятся полупрозрачным стеклом поверх ваших обоев.
+            </div>
+          </div>
+
+          <div className="card-title" style={{ marginTop: 18 }}>
+            Сохранение MTZ в папку
+          </div>
 
           <div className="color-box">
             <div className="color-top">
@@ -219,7 +399,49 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
 
         <div className="card">
-          <div className="card-title">Дневная и ночная тема</div>
+          <div className="card-title">Темы оформления</div>
+
+          <div className="color-box">
+            <div className="color-top">
+              <span>Быстрый выбор темы</span>
+            </div>
+            <div className="theme-preset-grid">
+              {QUICK_THEMES.map((qt) => {
+                const isActive =
+                  (qt.mode === 'dark' &&
+                    themeMode === 'dark' &&
+                    themeVariants.nightPreset === qt.nightPreset) ||
+                  (qt.mode === 'light' &&
+                    themeMode === 'light' &&
+                    themeVariants.dayPreset === qt.dayPreset);
+                return (
+                  <button
+                    key={qt.id}
+                    type="button"
+                    className={`theme-preset-card${isActive ? ' active' : ''}`}
+                    onClick={() => handleApplyQuickTheme(qt)}
+                  >
+                    <span
+                      className="theme-swatch-pair"
+                      style={{
+                        background: qt.bg,
+                        borderColor:
+                          qt.mode === 'light'
+                            ? 'rgba(15,20,40,0.22)'
+                            : 'rgba(255,255,255,0.24)',
+                      }}
+                    >
+                      <span
+                        className="theme-swatch-inner"
+                        style={{ background: qt.accent }}
+                      />
+                    </span>
+                    <span className="theme-preset-name">{qt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
 
           <div className="color-box">
             <div className="color-top">
@@ -245,19 +467,19 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 className={`seg-btn${themeMode === 'system' ? ' active' : ''}`}
                 onClick={() => handleThemeModeChange('system')}
               >
-                Как в системе
+                Система
               </button>
             </div>
           </div>
 
           <div className="color-box">
             <div className="color-top">
-              <span>Настройка ночной темы</span>
+              <span>Палитра ночной темы</span>
               <span className="sub" style={{ marginTop: 0 }}>
-                {NIGHT_THEME_PRESETS[themeVariants.nightPreset].label}
+                {NIGHT_THEME_PRESETS[themeVariants.nightPreset]?.label || 'Полуночная'}
               </span>
             </div>
-            <div className="theme-preset-grid">
+            <div className="theme-preset-grid theme-preset-grid-compact">
               {NIGHT_KEYS.map((key) => {
                 const preset = NIGHT_THEME_PRESETS[key];
                 const active = themeVariants.nightPreset === key;
@@ -316,12 +538,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
           <div className="color-box">
             <div className="color-top">
-              <span>Настройка дневной темы</span>
+              <span>Палитра дневной темы</span>
               <span className="sub" style={{ marginTop: 0 }}>
-                {DAY_THEME_PRESETS[themeVariants.dayPreset].label}
+                {DAY_THEME_PRESETS[themeVariants.dayPreset]?.label || 'Светлая'}
               </span>
             </div>
-            <div className="theme-preset-grid">
+            <div className="theme-preset-grid theme-preset-grid-compact">
               {DAY_KEYS.map((key) => {
                 const preset = DAY_THEME_PRESETS[key];
                 const active = themeVariants.dayPreset === key;

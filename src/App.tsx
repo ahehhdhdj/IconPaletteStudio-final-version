@@ -32,17 +32,22 @@ import {
   supportsWebDirectorySavePicker,
 } from './utils/nativeFolderPicker';
 import {
+  applyCustomImageToIcon,
   baseFileName,
   createDemoIconBlobs,
   createIconItemFromBlob,
   deliverFile,
   getExportData,
   hexToRgb,
+  makePaletteSpecKey,
   normalizeHex,
   recolorItemPixels,
+  resetIconToOriginal,
   uniqueExportName,
+  type CustomIconOptions,
 } from './utils/recolorEngine';
 import { applyUiThemeToDocument, resolveIsLightTheme } from './utils/themePresets';
+import { loadWallpaperBlob, saveWallpaperBlob } from './utils/wallpaperStore';
 import {
   loadWebMtzDirHandle,
   pickWebDirectoryHandle,
@@ -50,23 +55,47 @@ import {
   writeBlobToWebDirectory,
 } from './utils/webDirectoryStore';
 
+const LEGACY_NEON_ACCENTS: Record<string, string> = {
+  '#7c5cff': '#4f6280',
+  '#6d4aff': '#3b4e6b',
+  '#10b981': '#3b7365',
+  '#e11d48': '#8c3b4c',
+  '#2563eb': '#3b587a',
+  '#059669': '#316b5c',
+  '#dc2626': '#8a3446',
+};
+
+function calmAccent(hex: string | undefined, fallback: string): string {
+  if (!hex) return fallback;
+  const lower = hex.toLowerCase();
+  return LEGACY_NEON_ACCENTS[lower] ?? hex;
+}
+
 const DEFAULT_UI_PREFS: UiPrefs = {
   light: false,
   themeMode: 'dark',
   compact: false,
-  accent: '#7c5cff',
+  accent: '#4f6280',
   shape: 'shape-rounded',
   themeVariants: {
     nightPreset: 'midnight',
-    nightAccent: '#7c5cff',
+    nightAccent: '#4f6280',
     dayPreset: 'frost',
-    dayAccent: '#6d4aff',
+    dayAccent: '#3b4e6b',
   },
   mtzExport: {
     folderName: '',
     folderUri: '',
     fileName: 'recolored_theme.mtz',
     overwrite: true,
+  },
+  wallpaper: {
+    enabled: true,
+    hasImage: false,
+    fileName: '',
+    blur: 14,
+    dim: 42,
+    surfaceOpacity: 82,
   },
 };
 
@@ -92,20 +121,27 @@ function loadInitialUiPrefs(): UiPrefs {
       return {
         ...DEFAULT_UI_PREFS,
         ...parsed,
+        accent: calmAccent(parsed.accent, DEFAULT_UI_PREFS.accent),
         themeMode,
         themeVariants: {
           ...DEFAULT_UI_PREFS.themeVariants,
           ...(parsed.themeVariants || {}),
-          nightAccent:
-            parsed.themeVariants?.nightAccent ||
-            (!parsed.light && parsed.accent ? parsed.accent : DEFAULT_UI_PREFS.themeVariants.nightAccent),
-          dayAccent:
-            parsed.themeVariants?.dayAccent ||
-            (parsed.light && parsed.accent ? parsed.accent : DEFAULT_UI_PREFS.themeVariants.dayAccent),
+          nightAccent: calmAccent(
+            parsed.themeVariants?.nightAccent || (!parsed.light ? parsed.accent : undefined),
+            DEFAULT_UI_PREFS.themeVariants.nightAccent
+          ),
+          dayAccent: calmAccent(
+            parsed.themeVariants?.dayAccent || (parsed.light ? parsed.accent : undefined),
+            DEFAULT_UI_PREFS.themeVariants.dayAccent
+          ),
         },
         mtzExport: {
           ...DEFAULT_UI_PREFS.mtzExport,
           ...(parsed.mtzExport || {}),
+        },
+        wallpaper: {
+          ...DEFAULT_UI_PREFS.wallpaper,
+          ...(parsed.wallpaper || {}),
         },
       };
     }
@@ -156,7 +192,10 @@ export function App() {
   const mtzIconsEntryPathRef = useRef<string | null>(null);
   const webMtzDirHandleRef = useRef<Awaited<ReturnType<typeof loadWebMtzDirHandle>>>(null);
   const recolorRafRef = useRef<number | null>(null);
+  const bgFlushTimerRef = useRef<number | null>(null);
   const pendingSpecRef = useRef<PaletteSpec | null>(null);
+  const latestSpecRef = useRef<PaletteSpec | null>(null);
+  const visibleIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -170,6 +209,9 @@ export function App() {
     return undefined;
   }, []);
 
+  const [wallpaperUrl, setWallpaperUrl] = useState<string | null>(null);
+  const wallpaperUrlRef = useRef<string | null>(null);
+
   useEffect(() => {
     let active = true;
     loadWebMtzDirHandle().then((handle) => {
@@ -177,19 +219,31 @@ export function App() {
         webMtzDirHandleRef.current = handle;
       }
     });
+    loadWallpaperBlob().then((blob) => {
+      if (!active || !blob) return;
+      const url = URL.createObjectURL(blob);
+      wallpaperUrlRef.current = url;
+      setWallpaperUrl(url);
+    });
     return () => {
       active = false;
+      if (wallpaperUrlRef.current) {
+        URL.revokeObjectURL(wallpaperUrlRef.current);
+        wallpaperUrlRef.current = null;
+      }
     };
   }, []);
 
+  const hasActiveWallpaper = Boolean(wallpaperUrl && uiPrefs.wallpaper.enabled);
+
   useEffect(() => {
-    applyUiThemeToDocument(uiPrefs, systemPrefersLight);
+    applyUiThemeToDocument(uiPrefs, systemPrefersLight, hasActiveWallpaper);
     try {
       localStorage.setItem('ips_ui_prefs', JSON.stringify(uiPrefs));
     } catch {
       // Ignore storage errors
     }
-  }, [uiPrefs, systemPrefersLight]);
+  }, [uiPrefs, systemPrefersLight, hasActiveWallpaper]);
 
   const isLightActive = resolveIsLightTheme(uiPrefs.themeMode, systemPrefersLight);
 
@@ -243,33 +297,114 @@ export function App() {
     ]
   );
 
-  const runRecolor = useCallback((targetItems: IconItem[], spec: PaletteSpec) => {
-    if (recolorRafRef.current !== null) {
-      window.cancelAnimationFrame(recolorRafRef.current);
-      recolorRafRef.current = null;
-    }
-    pendingSpecRef.current = null;
-    const t0 = performance.now();
-    for (let i = 0; i < targetItems.length; i++) {
-      recolorItemPixels(targetItems[i], spec);
-    }
-    setRenderSeq((s) => s + 1);
-    if (targetItems.length > 0) {
-      const dt = (performance.now() - t0).toFixed(1);
-      setStatusText(`Окрашено PNG: ${targetItems.length} за ${dt} мс`);
+  const cancelBackgroundFlush = useCallback(() => {
+    if (bgFlushTimerRef.current !== null) {
+      window.clearTimeout(bgFlushTimerRef.current);
+      bgFlushTimerRef.current = null;
     }
   }, []);
+
+  const scheduleBackgroundFlush = useCallback(() => {
+    cancelBackgroundFlush();
+    bgFlushTimerRef.current = window.setTimeout(() => {
+      bgFlushTimerRef.current = null;
+      const spec = latestSpecRef.current;
+      if (!spec) return;
+      const all = itemsRef.current;
+      let cursor = 0;
+      const stepChunk = () => {
+        if (latestSpecRef.current !== spec) return;
+        const start = performance.now();
+        while (cursor < all.length && performance.now() - start < 8) {
+          recolorItemPixels(all[cursor], spec);
+          cursor++;
+        }
+        if (cursor < all.length) {
+          bgFlushTimerRef.current = window.setTimeout(stepChunk, 12);
+        }
+      };
+      stepChunk();
+    }, 120);
+  }, [cancelBackgroundFlush]);
+
+  const ensureItemRecolored = useCallback(
+    (item: IconItem) => {
+      const spec = latestSpecRef.current ?? buildSpec();
+      latestSpecRef.current = spec;
+      recolorItemPixels(item, spec);
+    },
+    [buildSpec]
+  );
+
+  const ensureAllItemsRecolored = useCallback(
+    (targetItems: IconItem[], force = false): number => {
+      const spec = latestSpecRef.current ?? buildSpec();
+      latestSpecRef.current = spec;
+      const t0 = performance.now();
+      for (let i = 0; i < targetItems.length; i++) {
+        recolorItemPixels(targetItems[i], spec, force);
+      }
+      return performance.now() - t0;
+    },
+    [buildSpec]
+  );
+
+  const runRecolor = useCallback(
+    (targetItems: IconItem[], spec: PaletteSpec, visibleOnly = false, force = false) => {
+      if (recolorRafRef.current !== null) {
+        window.cancelAnimationFrame(recolorRafRef.current);
+        recolorRafRef.current = null;
+      }
+      cancelBackgroundFlush();
+      pendingSpecRef.current = null;
+      latestSpecRef.current = spec;
+
+      const t0 = performance.now();
+      const visIds = visibleIdsRef.current;
+      const useVisibleSubset =
+        !force && visibleOnly && targetItems.length > 16 && visIds.size > 0;
+      let processed = 0;
+
+      if (useVisibleSubset) {
+        for (let i = 0; i < targetItems.length; i++) {
+          const item = targetItems[i];
+          if (visIds.has(item.id)) {
+            recolorItemPixels(item, spec);
+            processed++;
+          }
+        }
+      } else {
+        for (let i = 0; i < targetItems.length; i++) {
+          recolorItemPixels(targetItems[i], spec, force);
+        }
+        processed = targetItems.length;
+      }
+
+      setRenderSeq((s) => s + 1);
+      if (targetItems.length > 0) {
+        const dt = (performance.now() - t0).toFixed(1);
+        if (useVisibleSubset && processed < targetItems.length) {
+          setStatusText(`Окрашено видимых: ${processed}/${targetItems.length} за ${dt} мс`);
+          scheduleBackgroundFlush();
+        } else {
+          setStatusText(`Окрашено PNG: ${targetItems.length} за ${dt} мс`);
+        }
+      }
+    },
+    [cancelBackgroundFlush, scheduleBackgroundFlush]
+  );
 
   const scheduleRecolor = useCallback(
     (spec: PaletteSpec) => {
       pendingSpecRef.current = spec;
+      latestSpecRef.current = spec;
       if (recolorRafRef.current !== null) return;
       recolorRafRef.current = window.requestAnimationFrame(() => {
         recolorRafRef.current = null;
         const nextSpec = pendingSpecRef.current;
         pendingSpecRef.current = null;
         if (nextSpec) {
-          runRecolor(itemsRef.current, nextSpec);
+          runRecolor(itemsRef.current, nextSpec, true, false);
         }
       });
     },
@@ -281,8 +416,9 @@ export function App() {
       if (recolorRafRef.current !== null) {
         window.cancelAnimationFrame(recolorRafRef.current);
       }
+      cancelBackgroundFlush();
     };
-  }, []);
+  }, [cancelBackgroundFlush]);
 
   const handleBgPickerChange = (hex: string) => {
     const norm = normalizeHex(hex) || hex;
@@ -318,7 +454,7 @@ export function App() {
 
   const handleGlowEnabledChange = (enabled: boolean) => {
     setGlowEnabled(enabled);
-    runRecolor(itemsRef.current, buildSpec({ glowEnabled: enabled }));
+    runRecolor(itemsRef.current, buildSpec({ glowEnabled: enabled }), true, false);
   };
 
   const handleGlowColorPickerChange = (hex: string) => {
@@ -339,7 +475,7 @@ export function App() {
 
   const handleGlowPositionChange = (pos: GlowPosition) => {
     setGlowPosition(pos);
-    runRecolor(itemsRef.current, buildSpec({ glowPosition: pos }));
+    runRecolor(itemsRef.current, buildSpec({ glowPosition: pos }), true, false);
   };
 
   const handleGlowIntensityChange = (val: number) => {
@@ -397,10 +533,12 @@ export function App() {
           glowRadius: nextRad,
           symbolGlow: nextSym,
           rimGlow: nextRim,
-        })
+        }),
+        true,
+        false
       );
     } else {
-      runRecolor(itemsRef.current, buildSpec({ bgHex: nBg, fgHex: nFg }));
+      runRecolor(itemsRef.current, buildSpec({ bgHex: nBg, fgHex: nFg }), true, false);
     }
   };
 
@@ -411,7 +549,7 @@ export function App() {
     setBgText(nBg);
     setFgHex(nFg);
     setFgText(nFg);
-    runRecolor(itemsRef.current, buildSpec({ bgHex: nBg, fgHex: nFg }));
+    runRecolor(itemsRef.current, buildSpec({ bgHex: nBg, fgHex: nFg }), true, false);
   };
 
   const handleRecolorNow = () => {
@@ -419,22 +557,22 @@ export function App() {
       setStatusText('Сначала загрузите PNG-иконки');
       return;
     }
-    runRecolor(itemsRef.current, buildSpec());
+    runRecolor(itemsRef.current, buildSpec(), false, true);
   };
 
   const handleModeChange = (nextMode: RecolorMode) => {
     setMode(nextMode);
-    runRecolor(itemsRef.current, buildSpec({ mode: nextMode }));
+    runRecolor(itemsRef.current, buildSpec({ mode: nextMode }), true, false);
   };
 
   const handlePolarityChange = (nextPolarity: PolarityMode) => {
     setPolarity(nextPolarity);
-    runRecolor(itemsRef.current, buildSpec({ polarity: nextPolarity }));
+    runRecolor(itemsRef.current, buildSpec({ polarity: nextPolarity }), true, false);
   };
 
   const handleShadowChange = (nextShadow: ShadowMode) => {
     setShadow(nextShadow);
-    runRecolor(itemsRef.current, buildSpec({ shadow: nextShadow }));
+    runRecolor(itemsRef.current, buildSpec({ shadow: nextShadow }), true, false);
   };
 
   const handleFilesSelected = useCallback(
@@ -475,11 +613,16 @@ export function App() {
 
       if (addedCount > 0) {
         const spec = buildSpec();
-        for (let i = 0; i < nextList.length; i++) {
+        latestSpecRef.current = spec;
+        const firstPass = Math.min(nextList.length, 24);
+        for (let i = 0; i < firstPass; i++) {
           recolorItemPixels(nextList[i], spec);
         }
         setItems(nextList);
         setRenderSeq((s) => s + 1);
+        if (nextList.length > firstPass) {
+          scheduleBackgroundFlush();
+        }
       }
 
       const elapsed = Math.round(performance.now() - t0);
@@ -493,7 +636,7 @@ export function App() {
         setStatusText('В архиве не найдено растровых PNG/JPG/WebP иконок');
       }
     },
-    [buildSpec]
+    [buildSpec, scheduleBackgroundFlush]
   );
 
   const handleLoadDemo = async () => {
@@ -509,6 +652,7 @@ export function App() {
       }
     }
     const spec = buildSpec();
+    latestSpecRef.current = spec;
     for (let i = 0; i < nextList.length; i++) {
       recolorItemPixels(nextList[i], spec);
     }
@@ -617,6 +761,7 @@ export function App() {
   }, []);
 
   const handleDownloadSingle = async (item: IconItem) => {
+    ensureItemRecolored(item);
     const exp = await getExportData(item);
     await deliverFile(exp.fileName, exp.mime, exp.blob);
   };
@@ -627,6 +772,7 @@ export function App() {
       setStatusText('Сначала загрузите иконки');
       return;
     }
+    ensureAllItemsRecolored(current);
     const usedNames = new Set<string>();
     let sent = 0;
     for (const item of current) {
@@ -644,6 +790,7 @@ export function App() {
       setStatusText('Сначала загрузите иконки');
       return;
     }
+    ensureAllItemsRecolored(current);
     const blob = await buildZipArchive(current);
     await deliverFile('recolored_icons.zip', 'application/zip', blob);
     setStatusText(`ZIP готов (${current.length} иконок)`);
@@ -657,6 +804,7 @@ export function App() {
     }
     try {
       setStatusText('Сборка MTZ...');
+      ensureAllItemsRecolored(current);
       const blob = await buildMtzArchive(
         current,
         mtzTemplateZipRef.current,
@@ -697,12 +845,91 @@ export function App() {
     }
   };
 
+  const handleUploadWallpaper = useCallback(async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setStatusText('Выберите изображение для обоев');
+      return;
+    }
+    await saveWallpaperBlob(file);
+    if (wallpaperUrlRef.current) {
+      URL.revokeObjectURL(wallpaperUrlRef.current);
+    }
+    const nextUrl = URL.createObjectURL(file);
+    wallpaperUrlRef.current = nextUrl;
+    setWallpaperUrl(nextUrl);
+    setUiPrefs((prev) => ({
+      ...prev,
+      wallpaper: {
+        ...prev.wallpaper,
+        enabled: true,
+        hasImage: true,
+        fileName: file.name,
+      },
+    }));
+    setStatusText(`Обои установлены: ${file.name}`);
+  }, []);
+
+  const handleClearWallpaper = useCallback(async () => {
+    await saveWallpaperBlob(null);
+    if (wallpaperUrlRef.current) {
+      URL.revokeObjectURL(wallpaperUrlRef.current);
+      wallpaperUrlRef.current = null;
+    }
+    setWallpaperUrl(null);
+    setUiPrefs((prev) => ({
+      ...prev,
+      wallpaper: {
+        ...prev.wallpaper,
+        hasImage: false,
+        fileName: '',
+      },
+    }));
+    setStatusText('Обои удалены');
+  }, []);
+
+  const handleApplyCustomImage = useCallback(
+    (item: IconItem, img: HTMLImageElement, options: CustomIconOptions) => {
+      const spec = latestSpecRef.current ?? buildSpec();
+      const specKey = makePaletteSpecKey(spec);
+      applyCustomImageToIcon(item, img, options, options.lockRecolor ? undefined : specKey);
+      if (!options.lockRecolor) {
+        recolorItemPixels(item, spec, true);
+      }
+      setRenderSeq((s) => s + 1);
+      setStatusText(`Обновлена иконка: ${item.name}`);
+    },
+    [buildSpec]
+  );
+
+  const handleResetIcon = useCallback(
+    (item: IconItem) => {
+      if (!resetIconToOriginal(item)) return;
+      const spec = latestSpecRef.current ?? buildSpec();
+      latestSpecRef.current = spec;
+      recolorItemPixels(item, spec, true);
+      setRenderSeq((s) => s + 1);
+      setStatusText(`Восстановлен оригинал: ${item.name}`);
+    },
+    [buildSpec]
+  );
+
   const selectedItem = selectedId
     ? items.find((item) => item.id === selectedId) ?? null
     : null;
 
   return (
     <>
+      {hasActiveWallpaper && wallpaperUrl && (
+        <>
+          <div
+            className="app-wallpaper-layer"
+            style={{ backgroundImage: `url("${wallpaperUrl}")` }}
+            aria-hidden="true"
+          />
+          <div className="app-wallpaper-scrim" aria-hidden="true" />
+        </>
+      )}
+
       <Header
         onFilesSelected={handleFilesSelected}
         onFolderEmpty={() => setStatusText('В выбранной папке нет PNG/JPG/WebP')}
@@ -745,6 +972,9 @@ export function App() {
           onPickMtzFolder={handlePickMtzFolder}
           onClearMtzFolder={handleClearMtzFolder}
           onExportMtzNow={handleExportMtz}
+          wallpaperUrl={wallpaperUrl}
+          onUploadWallpaper={handleUploadWallpaper}
+          onClearWallpaper={handleClearWallpaper}
           hasIcons={items.length > 0}
           iconCount={items.length}
           statusText={statusText}
@@ -804,7 +1034,13 @@ export function App() {
             onGridClassChange={setGridClass}
             onClearAll={handleClearAll}
             onDeleteById={handleDeleteById}
-            onOpenCompare={(id) => setSelectedId(id)}
+            onVisibleIdsRef={visibleIdsRef}
+            onEnsureItemRecolored={ensureItemRecolored}
+            onOpenCompare={(id) => {
+              const target = itemsRef.current.find((x) => x.id === id);
+              if (target) ensureItemRecolored(target);
+              setSelectedId(id);
+            }}
           />
         </main>
       )}
@@ -816,6 +1052,8 @@ export function App() {
         onClose={() => setSelectedId(null)}
         onDelete={handleDeleteById}
         onDownload={handleDownloadSingle}
+        onApplyCustomImage={handleApplyCustomImage}
+        onResetIcon={handleResetIcon}
       />
     </>
   );

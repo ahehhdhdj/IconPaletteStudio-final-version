@@ -181,12 +181,69 @@ function computeEdgeDistance(src32: Uint32Array, w: number, h: number): Uint8Arr
 let _colFalloffX = new Float32Array(0);
 let _rowFalloffY = new Float32Array(0);
 let _colDx2 = new Float32Array(0);
+let _haloRow = new Float32Array(0);
 let _halfSrc = new Float32Array(0);
 let _halfTmp = new Float32Array(0);
 let _halfDst1 = new Float32Array(0);
 let _halfDst2 = new Float32Array(0);
 let _radialLut = new Float32Array(512);
 let _rimEdgeLut = new Float32Array(0);
+const _itemSpecKeys = new WeakMap<IconItem, string>();
+const _customLockedItems = new WeakSet<IconItem>();
+const _originalBackups = new WeakMap<
+  IconItem,
+  {
+    src32: Uint32Array;
+    width: number;
+    height: number;
+    canvas: HTMLCanvasElement;
+    originalDataUrl: string | null;
+  }
+>();
+
+export type CustomIconMode = 'replace' | 'tile-mask' | 'overlay';
+
+export interface CustomIconOptions {
+  mode: CustomIconMode;
+  fit: 'cover' | 'contain';
+  zoom: number; // 1..2.5
+  offsetX: number; // -50..50 (%)
+  offsetY: number; // -50..50 (%)
+  radius: number; // 0..50 (%)
+  opacity: number; // 0.1..1
+  lockRecolor: boolean;
+}
+
+export function isIconCustomLocked(item: IconItem): boolean {
+  return _customLockedItems.has(item);
+}
+
+export function hasOriginalIconBackup(item: IconItem): boolean {
+  return _originalBackups.has(item);
+}
+
+export function makePaletteSpecKey(paletteSpec: PaletteSpec): string {
+  const g = paletteSpec.glow;
+  return `${paletteSpec.dstBg[0]},${paletteSpec.dstBg[1]},${paletteSpec.dstBg[2]}|${paletteSpec.dstFg[0]},${paletteSpec.dstFg[1]},${paletteSpec.dstFg[2]}|${paletteSpec.mode}|${paletteSpec.invert ? 1 : 0}|${paletteSpec.shadow}|${g.enabled ? 1 : 0}|${g.color[0]},${g.color[1]},${g.color[2]}|${g.position}|${g.intensity}|${g.radius}|${g.symbolGlow}|${g.rimGlow}`;
+}
+
+export function isItemUpToDate(item: IconItem, specKey: string): boolean {
+  return (
+    _customLockedItems.has(item) ||
+    (Boolean(item.dstImageData) && _itemSpecKeys.get(item) === specKey)
+  );
+}
+
+export function getItemSpecKey(item: IconItem): string | undefined {
+  return _itemSpecKeys.get(item);
+}
+
+function getBlurShift(w: number, h: number): number {
+  const maxDim = w > h ? w : h;
+  if (maxDim >= 192) return 2;
+  if (maxDim >= 64) return 1;
+  return 0;
+}
 
 function ensureFloatBuf(buf: Float32Array<ArrayBuffer>, size: number): Float32Array<ArrayBuffer> {
   return buf.length >= size ? buf : new Float32Array(size);
@@ -244,9 +301,10 @@ function ensureHalfResBlur(
   const w = item.width;
   const h = item.height;
   const src32 = item.src32;
-  const useHalf = Math.max(w, h) >= 64;
-  const hw = useHalf ? (w + 1) >> 1 : w;
-  const hh = useHalf ? (h + 1) >> 1 : h;
+  const shift = getBlurShift(w, h);
+  const step = 1 << shift;
+  const hw = shift > 0 ? (w + step - 1) >> shift : w;
+  const hh = shift > 0 ? (h + step - 1) >> shift : h;
   const hLen = hw * hh;
 
   _halfSrc = ensureFloatBuf(_halfSrc, hLen);
@@ -254,7 +312,30 @@ function ensureHalfResBlur(
   _halfDst1 = ensureFloatBuf(_halfDst1, hLen);
   _halfDst2 = ensureFloatBuf(_halfDst2, hLen);
 
-  if (useHalf) {
+  if (shift === 2) {
+    // 4-tap stratified downsample of each 4x4 block (4x faster than 16 taps, identical soft halo)
+    for (let hy = 0; hy < hh; hy++) {
+      const y0 = hy << 2;
+      const y1 = y0 + 2 < h ? y0 + 2 : y0;
+      const row0 = y0 * w;
+      const row1 = y1 * w;
+      const hRow = hy * hw;
+      for (let hx = 0; hx < hw; hx++) {
+        const x0 = hx << 2;
+        const x1 = x0 + 2 < w ? x0 + 2 : x0;
+        let acc = 0;
+        let i = row0 + x0;
+        if (src32[i] >>> 24 >= 24 && !shadowMask[i]) acc += fgMask[i];
+        i = row0 + x1;
+        if (src32[i] >>> 24 >= 24 && !shadowMask[i]) acc += fgMask[i];
+        i = row1 + x0;
+        if (src32[i] >>> 24 >= 24 && !shadowMask[i]) acc += fgMask[i];
+        i = row1 + x1;
+        if (src32[i] >>> 24 >= 24 && !shadowMask[i]) acc += fgMask[i];
+        _halfSrc[hRow + hx] = acc * 0.25;
+      }
+    }
+  } else if (shift === 1) {
     for (let hy = 0; hy < hh; hy++) {
       const y0 = hy << 1;
       const y1 = y0 + 1 < h ? y0 + 1 : y0;
@@ -283,7 +364,7 @@ function ensureHalfResBlur(
   }
 
   const baseRadius = Math.max(2, Math.round(Math.min(w, h) * 0.042));
-  const r1 = Math.max(1, useHalf ? Math.round(baseRadius * 0.5) : baseRadius);
+  const r1 = Math.max(1, shift > 0 ? Math.round(baseRadius / step) : baseRadius);
   const r2 = Math.max(1, Math.floor(r1 * 0.75));
   boxBlur1Pass(_halfSrc, _halfTmp, _halfDst1, hw, hh, r1);
   boxBlur1Pass(_halfDst1, _halfTmp, _halfDst2, hw, hh, r2);
@@ -435,7 +516,19 @@ export function makeTargetLut(
   return { kind: 'vector', lut, vx, vy, vz, invNorm: 1 / vNorm2, baseOffset };
 }
 
-export function recolorItemPixels(item: IconItem, paletteSpec: PaletteSpec): void {
+export function recolorItemPixels(
+  item: IconItem,
+  paletteSpec: PaletteSpec,
+  force = false
+): boolean {
+  const specKey = makePaletteSpecKey(paletteSpec);
+  if (_customLockedItems.has(item) && item.dstImageData) {
+    return false;
+  }
+  if (!force && item.dstImageData && _itemSpecKeys.get(item) === specKey) {
+    return false;
+  }
+
   const w = item.width;
   const h = item.height;
   const len = item.src32.length;
@@ -449,7 +542,8 @@ export function recolorItemPixels(item: IconItem, paletteSpec: PaletteSpec): voi
     item.recoloredDataUrl = null;
     item.canvasDirty = true;
     item.previewDirty = true;
-    return;
+    _itemSpecKeys.set(item, specKey);
+    return true;
   }
 
   if (!item.lumaBounds) {
@@ -493,6 +587,7 @@ export function recolorItemPixels(item: IconItem, paletteSpec: PaletteSpec): voi
     (((bgc[0] * 0.3) | 0) & 0xff) |
     ((((bgc[1] * 0.3) | 0) & 0xff) << 8) |
     ((((bgc[2] * 0.3) | 0) & 0xff) << 16);
+  const removeShadow = shadowMode === 'remove';
 
   const glow = paletteSpec.glow;
   const glowActive =
@@ -519,104 +614,136 @@ export function recolorItemPixels(item: IconItem, paletteSpec: PaletteSpec): voi
     shadowMask = item.shadowMask;
   }
 
-  if (spec.kind === 'luma') {
-    const fgWeightByteLut = spec.fgWeightByteLut;
-    if (needBuildMasks && fgMask && shadowMask) {
-      for (let i = 0; i < len; i++) {
-        const px = src32[i];
-        const a = px & 0xff000000;
-        if (a === 0) {
-          dst32[i] = 0;
-          continue;
-        }
-        const l = (77 * (px & 0xff) + 150 * ((px >>> 8) & 0xff) + 29 * ((px >>> 16) & 0xff)) >> 8;
-        if (l < shadowLimit && px >>> 24 < 250) {
-          dst32[i] = shadowMode === 'remove' ? 0 : shadowRgb | a;
-          shadowMask[i] = 1;
-          continue;
-        }
-        const cl = l < 0 ? 0 : l > 255 ? 255 : l;
-        dst32[i] = lut[cl] | a;
-        fgMask[i] = fgWeightByteLut[cl];
-      }
-      item.maskCacheKey = maskKey;
-    } else {
-      for (let i = 0; i < len; i++) {
-        const px = src32[i];
-        const a = px & 0xff000000;
-        if (a === 0) {
-          dst32[i] = 0;
-          continue;
-        }
-        const l = (77 * (px & 0xff) + 150 * ((px >>> 8) & 0xff) + 29 * ((px >>> 16) & 0xff)) >> 8;
-        if (l < shadowLimit && px >>> 24 < 250) {
-          dst32[i] = shadowMode === 'remove' ? 0 : shadowRgb | a;
-          continue;
-        }
-        dst32[i] = lut[l < 0 ? 0 : l > 255 ? 255 : l] | a;
-      }
-    }
-  } else {
-    const { vx, vy, vz, invNorm, baseOffset } = spec;
-    if (needBuildMasks && fgMask && shadowMask) {
-      for (let i = 0; i < len; i++) {
-        const px = src32[i];
-        const a = px & 0xff000000;
-        if (a === 0) {
-          dst32[i] = 0;
-          continue;
-        }
-        const r = px & 0xff;
-        const g = (px >>> 8) & 0xff;
-        const b = (px >>> 16) & 0xff;
-        if (
-          shadowLimit >= 0 &&
-          px >>> 24 < 250 &&
-          ((77 * r + 150 * g + 29 * b) >> 8) < shadowLimit
-        ) {
-          dst32[i] = shadowMode === 'remove' ? 0 : shadowRgb | a;
-          shadowMask[i] = 1;
-          continue;
-        }
-        const t = (r * vx + g * vy + b * vz - baseOffset) * invNorm;
-        if (t <= 0) {
-          dst32[i] = lut[0] | a;
-        } else if (t >= 1) {
-          dst32[i] = lut[255] | a;
-          fgMask[i] = 255;
+  const canFuseLumaGlow = glowActive && !needBuildMasks && spec.kind === 'luma';
+
+  if (!canFuseLumaGlow) {
+    if (spec.kind === 'luma') {
+      const fgWeightByteLut = spec.fgWeightByteLut;
+      if (needBuildMasks && fgMask && shadowMask) {
+        if (shadowLimit >= 0) {
+          for (let i = 0; i < len; i++) {
+            const px = src32[i];
+            const a = px & 0xff000000;
+            if (a === 0) {
+              dst32[i] = 0;
+              continue;
+            }
+            const l = (77 * (px & 0xff) + 150 * ((px >>> 8) & 0xff) + 29 * ((px >>> 16) & 0xff)) >> 8;
+            if (l < shadowLimit && px >>> 24 < 250) {
+              dst32[i] = removeShadow ? 0 : shadowRgb | a;
+              shadowMask[i] = 1;
+              continue;
+            }
+            const cl = l < 0 ? 0 : l > 255 ? 255 : l;
+            dst32[i] = lut[cl] | a;
+            fgMask[i] = fgWeightByteLut[cl];
+          }
         } else {
-          const idx = (t * 255 + 0.5) | 0;
-          dst32[i] = lut[idx] | a;
-          fgMask[i] = idx;
+          for (let i = 0; i < len; i++) {
+            const px = src32[i];
+            const a = px & 0xff000000;
+            if (a === 0) {
+              dst32[i] = 0;
+              continue;
+            }
+            const l = (77 * (px & 0xff) + 150 * ((px >>> 8) & 0xff) + 29 * ((px >>> 16) & 0xff)) >> 8;
+            const cl = l < 0 ? 0 : l > 255 ? 255 : l;
+            dst32[i] = lut[cl] | a;
+            fgMask[i] = fgWeightByteLut[cl];
+          }
+        }
+        item.maskCacheKey = maskKey;
+      } else {
+        if (shadowLimit >= 0) {
+          for (let i = 0; i < len; i++) {
+            const px = src32[i];
+            const a = px & 0xff000000;
+            if (a === 0) {
+              dst32[i] = 0;
+              continue;
+            }
+            const l = (77 * (px & 0xff) + 150 * ((px >>> 8) & 0xff) + 29 * ((px >>> 16) & 0xff)) >> 8;
+            if (l < shadowLimit && px >>> 24 < 250) {
+              dst32[i] = removeShadow ? 0 : shadowRgb | a;
+              continue;
+            }
+            dst32[i] = lut[l < 0 ? 0 : l > 255 ? 255 : l] | a;
+          }
+        } else {
+          for (let i = 0; i < len; i++) {
+            const px = src32[i];
+            const a = px & 0xff000000;
+            if (a === 0) {
+              dst32[i] = 0;
+              continue;
+            }
+            const l = (77 * (px & 0xff) + 150 * ((px >>> 8) & 0xff) + 29 * ((px >>> 16) & 0xff)) >> 8;
+            dst32[i] = lut[l < 0 ? 0 : l > 255 ? 255 : l] | a;
+          }
         }
       }
-      item.maskCacheKey = maskKey;
     } else {
-      for (let i = 0; i < len; i++) {
-        const px = src32[i];
-        const a = px & 0xff000000;
-        if (a === 0) {
-          dst32[i] = 0;
-          continue;
+      const { vx, vy, vz, invNorm, baseOffset } = spec;
+      if (needBuildMasks && fgMask && shadowMask) {
+        for (let i = 0; i < len; i++) {
+          const px = src32[i];
+          const a = px & 0xff000000;
+          if (a === 0) {
+            dst32[i] = 0;
+            continue;
+          }
+          const r = px & 0xff;
+          const g = (px >>> 8) & 0xff;
+          const b = (px >>> 16) & 0xff;
+          if (
+            shadowLimit >= 0 &&
+            px >>> 24 < 250 &&
+            ((77 * r + 150 * g + 29 * b) >> 8) < shadowLimit
+          ) {
+            dst32[i] = removeShadow ? 0 : shadowRgb | a;
+            shadowMask[i] = 1;
+            continue;
+          }
+          const t = (r * vx + g * vy + b * vz - baseOffset) * invNorm;
+          if (t <= 0) {
+            dst32[i] = lut[0] | a;
+          } else if (t >= 1) {
+            dst32[i] = lut[255] | a;
+            fgMask[i] = 255;
+          } else {
+            const idx = (t * 255 + 0.5) | 0;
+            dst32[i] = lut[idx] | a;
+            fgMask[i] = idx;
+          }
         }
-        const r = px & 0xff;
-        const g = (px >>> 8) & 0xff;
-        const b = (px >>> 16) & 0xff;
-        if (
-          shadowLimit >= 0 &&
-          px >>> 24 < 250 &&
-          ((77 * r + 150 * g + 29 * b) >> 8) < shadowLimit
-        ) {
-          dst32[i] = shadowMode === 'remove' ? 0 : shadowRgb | a;
-          continue;
-        }
-        const t = (r * vx + g * vy + b * vz - baseOffset) * invNorm;
-        if (t <= 0) {
-          dst32[i] = lut[0] | a;
-        } else if (t >= 1) {
-          dst32[i] = lut[255] | a;
-        } else {
-          dst32[i] = lut[(t * 255 + 0.5) | 0] | a;
+        item.maskCacheKey = maskKey;
+      } else {
+        for (let i = 0; i < len; i++) {
+          const px = src32[i];
+          const a = px & 0xff000000;
+          if (a === 0) {
+            dst32[i] = 0;
+            continue;
+          }
+          const r = px & 0xff;
+          const g = (px >>> 8) & 0xff;
+          const b = (px >>> 16) & 0xff;
+          if (
+            shadowLimit >= 0 &&
+            px >>> 24 < 250 &&
+            ((77 * r + 150 * g + 29 * b) >> 8) < shadowLimit
+          ) {
+            dst32[i] = removeShadow ? 0 : shadowRgb | a;
+            continue;
+          }
+          const t = (r * vx + g * vy + b * vz - baseOffset) * invNorm;
+          if (t <= 0) {
+            dst32[i] = lut[0] | a;
+          } else if (t >= 1) {
+            dst32[i] = lut[255] | a;
+          } else {
+            dst32[i] = lut[(t * 255 + 0.5) | 0] | a;
+          }
         }
       }
     }
@@ -677,8 +804,7 @@ export function recolorItemPixels(item: IconItem, paletteSpec: PaletteSpec): voi
         const expPower = Math.max(1.2, 3.2 - spread * 1.4);
         radialLut = _radialLut;
         for (let k = 0; k < 512; k++) {
-          const radial = Math.sqrt(k / 511);
-          radialLut[k] = Math.pow(radial, expPower);
+          radialLut[k] = Math.pow(Math.sqrt(k / 511), expPower);
         }
         _colDx2 = ensureFloatBuf(_colDx2, w);
         for (let x = 0; x < w; x++) {
@@ -731,88 +857,145 @@ export function recolorItemPixels(item: IconItem, paletteSpec: PaletteSpec): voi
       _rimEdgeLut = ensureFloatBuf(_rimEdgeLut, rimMaxD + 1);
       rimEdgeLut = _rimEdgeLut;
       for (let d = 0; d < rimMaxD; d++) {
-        rimEdgeLut[d] = Math.exp(-(d * d) * invRimThick2);
+        rimEdgeLut[d] = Math.exp(-(d * d) * invRimThick2) * rimStrength;
       }
     }
 
     const blurHalf = useHalo ? item.blurHalf ?? null : null;
     const hw = item.blurHalfW || w;
     const hh = item.blurHalfH || h;
-    const isHalfScale = hw !== w || hh !== h;
+    const shift = getBlurShift(w, h);
+    const stepMask = (1 << shift) - 1;
+    const invStep = shift > 0 ? 1 / (1 << shift) : 1;
     const inv255 = 1 / 255;
+
+    if (blurHalf && shift > 0) {
+      _haloRow = ensureFloatBuf(_haloRow, w);
+    }
 
     for (let y = 0; y < h; y++) {
       const row = y * w;
-      const rowFalloff = useTile && !isRimMode ? _rowFalloffY[y] * tileStrength : 0;
+      const rowFalloffY = useTile && !isRimMode ? _rowFalloffY[y] : 0;
+      const rowScaledTile = rowFalloffY * tileStrength;
+      const rowHasTile = isRimMode ? useTile : rowScaledTile > 0.002;
+      const rowHasBoost = rowHasTile && !isRimMode && rowScaledTile > 0.015;
       const dyC = isRimMode ? ((y - tb.minY) * invSpanY - 0.5) * 2 : 0;
       const dyC2 = dyC * dyC;
-      const bRow0 = isHalfScale ? (y >> 1) * hw : y * hw;
-      const bRow1 = isHalfScale ? Math.min(hh - 1, (y >> 1) + 1) * hw : bRow0;
-      const bBlendY = isHalfScale && (y & 1) === 1;
+
+      // Pre-upsample one row of the low-res blur buffer (eliminates 4-way branching per pixel)
+      let useHaloRowBuf = false;
+      let directBlurRowOffset = 0;
+      if (blurHalf) {
+        if (shift > 0) {
+          useHaloRowBuf = true;
+          const hy0 = y >> shift;
+          const hy1 = hy0 + 1 < hh ? hy0 + 1 : hy0;
+          const yf = (y & stepMask) * invStep;
+          const invYf = 1 - yf;
+          const bRow0 = hy0 * hw;
+          const bRow1 = hy1 * hw;
+          const haloRow = _haloRow;
+          for (let x = 0; x < w; x++) {
+            const hx0 = x >> shift;
+            const hx1 = hx0 + 1 < hw ? hx0 + 1 : hx0;
+            const xf = (x & stepMask) * invStep;
+            const top = blurHalf[bRow0 + hx0] * (1 - xf) + blurHalf[bRow0 + hx1] * xf;
+            const bot = yf > 0 ? blurHalf[bRow1 + hx0] * (1 - xf) + blurHalf[bRow1 + hx1] * xf : top;
+            haloRow[x] = (top * invYf + bot * yf) * inv255;
+          }
+        } else {
+          directBlurRowOffset = y * hw;
+        }
+      }
+
+      const haloRow = _haloRow;
+      const rowBoostR = rowFalloffY * boostR;
+      const rowBoostG = rowFalloffY * boostG;
+      const rowBoostB = rowFalloffY * boostB;
 
       for (let x = 0; x < w; x++) {
         const i = row + x;
-        const px = dst32[i];
-        const a = px & 0xff000000;
-        if (a === 0 || shadowMask[i]) continue;
+        let basePx: number;
+        let a: number;
 
-        let r = px & 0xff;
-        let g = (px >>> 8) & 0xff;
-        let b = (px >>> 16) & 0xff;
+        if (canFuseLumaGlow) {
+          const spx = src32[i];
+          a = spx & 0xff000000;
+          if (a === 0) {
+            dst32[i] = 0;
+            continue;
+          }
+          if (shadowMask[i]) {
+            dst32[i] = removeShadow ? 0 : shadowRgb | a;
+            continue;
+          }
+          const l = (77 * (spx & 0xff) + 150 * ((spx >>> 8) & 0xff) + 29 * ((spx >>> 16) & 0xff)) >> 8;
+          basePx = lut[l < 0 ? 0 : l > 255 ? 255 : l];
+        } else {
+          basePx = dst32[i];
+          a = basePx & 0xff000000;
+          if (a === 0 || shadowMask[i]) continue;
+        }
 
-        const fgW = fgMask[i] * inv255;
+        const fgByte = fgMask[i];
+        const fgW = fgByte * inv255;
         const bgMask = 1 - fgW;
 
-        if (useTile && bgMask > 0.005) {
-          let falloff = 0;
+        let changed = false;
+        let r = 0;
+        let g = 0;
+        let b = 0;
+
+        if (rowHasTile && fgByte < 254) {
+          let fx = 0;
           let scaled = 0;
           if (radialLut) {
             const r2 = (_colDx2[x] + dyC2) * invRadialMax2;
             const ri = r2 >= 1 ? 511 : (r2 * 511) | 0;
-            falloff = radialLut[ri];
-            scaled = tileStrength * falloff;
+            fx = radialLut[ri];
+            scaled = tileStrength * fx;
           } else {
-            falloff = _colFalloffX[x];
-            scaled = rowFalloff * falloff;
-            falloff *= _rowFalloffY[y];
+            fx = _colFalloffX[x];
+            scaled = rowScaledTile * fx;
           }
-
           const amt = (scaled < 1 ? scaled : 1) * bgMask;
           if (amt > 0.002) {
+            r = basePx & 0xff;
+            g = (basePx >>> 8) & 0xff;
+            b = (basePx >>> 16) & 0xff;
+            changed = true;
             r += (gR - r) * amt;
             g += (gG - g) * amt;
             b += (gB - b) * amt;
 
-            const boost = amt * falloff;
-            if (boost > 0.015) {
-              r += (255 - r) * boost * boostR;
-              g += (255 - g) * boost * boostG;
-              b += (255 - b) * boost * boostB;
+            if (isRimMode) {
+              const boost = amt * fx;
+              if (boost > 0.015) {
+                r += (255 - r) * boost * boostR;
+                g += (255 - g) * boost * boostG;
+                b += (255 - b) * boost * boostB;
+              }
+            } else if (rowHasBoost) {
+              const boost = amt * fx;
+              if (boost > 0.015) {
+                r += (255 - r) * boost * rowBoostR;
+                g += (255 - g) * boost * rowBoostG;
+                b += (255 - b) * boost * rowBoostB;
+              }
             }
           }
         }
 
         if (blurHalf) {
-          let bVal: number;
-          if (isHalfScale) {
-            const hx0 = x >> 1;
-            if ((x & 1) === 1) {
-              const hx1 = hx0 + 1 < hw ? hx0 + 1 : hx0;
-              if (bBlendY) {
-                bVal = (blurHalf[bRow0 + hx0] + blurHalf[bRow0 + hx1] + blurHalf[bRow1 + hx0] + blurHalf[bRow1 + hx1]) * 0.25;
-              } else {
-                bVal = (blurHalf[bRow0 + hx0] + blurHalf[bRow0 + hx1]) * 0.5;
-              }
-            } else if (bBlendY) {
-              bVal = (blurHalf[bRow0 + hx0] + blurHalf[bRow1 + hx0]) * 0.5;
-            } else {
-              bVal = blurHalf[bRow0 + hx0];
-            }
-          } else {
-            bVal = blurHalf[bRow0 + x];
-          }
-          const halo = bVal * inv255 - fgW * 0.72;
+          const bNorm = useHaloRowBuf ? haloRow[x] : blurHalf[directBlurRowOffset + x] * inv255;
+          const halo = bNorm - fgW * 0.72;
           if (halo > 0.005) {
+            if (!changed) {
+              r = basePx & 0xff;
+              g = (basePx >>> 8) & 0xff;
+              b = (basePx >>> 16) & 0xff;
+              changed = true;
+            }
             const rawH = halo * symStrength;
             const hAmt = (rawH < 1 ? rawH : 1) * (1 - fgW * 0.5);
             r += (haloR - r) * hAmt;
@@ -824,10 +1007,15 @@ export function recolorItemPixels(item: IconItem, paletteSpec: PaletteSpec): voi
         if (rimEdgeLut && edgeDist && src32[i] >>> 24 >= 200) {
           const d = edgeDist[i];
           if (d < rimMaxD) {
-            const rimF = rimEdgeLut[d] * (1 - fgW * 0.75);
-            const rawR = rimStrength * rimF;
+            const rawR = rimEdgeLut[d] * (1 - fgW * 0.75);
             const rAmt = rawR < 1 ? rawR : 1;
             if (rAmt > 0.004) {
+              if (!changed) {
+                r = basePx & 0xff;
+                g = (basePx >>> 8) & 0xff;
+                b = (basePx >>> 16) & 0xff;
+                changed = true;
+              }
               r += (rimR - r) * rAmt;
               g += (rimG - g) * rAmt;
               b += (rimB - b) * rAmt;
@@ -835,10 +1023,14 @@ export function recolorItemPixels(item: IconItem, paletteSpec: PaletteSpec): voi
           }
         }
 
-        const ri = r < 0 ? 0 : r > 255 ? 255 : (r + 0.5) | 0;
-        const gi = g < 0 ? 0 : g > 255 ? 255 : (g + 0.5) | 0;
-        const bi = b < 0 ? 0 : b > 255 ? 255 : (b + 0.5) | 0;
-        dst32[i] = ri | (gi << 8) | (bi << 16) | a;
+        if (changed) {
+          const ri = r < 0 ? 0 : r > 255 ? 255 : (r + 0.5) | 0;
+          const gi = g < 0 ? 0 : g > 255 ? 255 : (g + 0.5) | 0;
+          const bi = b < 0 ? 0 : b > 255 ? 255 : (b + 0.5) | 0;
+          dst32[i] = ri | (gi << 8) | (bi << 16) | a;
+        } else if (canFuseLumaGlow) {
+          dst32[i] = basePx | a;
+        }
       }
     }
   }
@@ -846,6 +1038,8 @@ export function recolorItemPixels(item: IconItem, paletteSpec: PaletteSpec): voi
   item.recoloredDataUrl = null;
   item.canvasDirty = true;
   item.previewDirty = true;
+  _itemSpecKeys.set(item, specKey);
+  return true;
 }
 
 export function ensureRecoloredCanvas(item: IconItem): HTMLCanvasElement {
@@ -1096,6 +1290,196 @@ export async function deliverFile(fileName: string, _mimeType: string, blob: Blo
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  radiusPct: number
+): void {
+  const r = Math.max(0, Math.min(0.5, radiusPct / 100)) * Math.min(w, h);
+  ctx.beginPath();
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(0, 0, w, h, r);
+  } else {
+    ctx.moveTo(r, 0);
+    ctx.lineTo(w - r, 0);
+    ctx.quadraticCurveTo(w, 0, w, r);
+    ctx.lineTo(w, h - r);
+    ctx.quadraticCurveTo(w, h, w - r, h);
+    ctx.lineTo(r, h);
+    ctx.quadraticCurveTo(0, h, 0, h - r);
+    ctx.lineTo(0, r);
+    ctx.quadraticCurveTo(0, 0, r, 0);
+  }
+  ctx.closePath();
+}
+
+export function composeCustomIconCanvas(
+  item: IconItem,
+  img: HTMLImageElement,
+  options: CustomIconOptions,
+  targetCanvas?: HTMLCanvasElement
+): HTMLCanvasElement {
+  const backup = _originalBackups.get(item);
+  const w = backup ? backup.width : item.width || 256;
+  const h = backup ? backup.height : item.height || 256;
+  const baseCanvas = backup ? backup.canvas : item.canvas;
+
+  const canvas = targetCanvas || document.createElement('canvas');
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.clearRect(0, 0, w, h);
+
+  const iw = img.naturalWidth || img.width || w;
+  const ih = img.naturalHeight || img.height || h;
+  const scaleBase =
+    options.fit === 'cover' ? Math.max(w / iw, h / ih) : Math.min(w / iw, h / ih);
+  const drawW = iw * scaleBase * options.zoom;
+  const drawH = ih * scaleBase * options.zoom;
+  const dx = (w - drawW) / 2 + (options.offsetX / 100) * w;
+  const dy = (h - drawH) / 2 + (options.offsetY / 100) * h;
+
+  const drawCustomLayer = () => {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.05, Math.min(1, options.opacity));
+    if (options.mode === 'replace' && options.radius > 0) {
+      drawRoundedRectPath(ctx, w, h, options.radius);
+      ctx.clip();
+    } else if (options.mode === 'overlay' && options.radius > 0) {
+      drawRoundedRectPath(ctx, w, h, options.radius);
+      ctx.clip();
+    }
+    ctx.drawImage(img, dx, dy, drawW, drawH);
+    ctx.restore();
+  };
+
+  if (options.mode === 'replace') {
+    drawCustomLayer();
+    return canvas;
+  }
+
+  if (options.mode === 'tile-mask') {
+    // Draw custom image, then clip strictly to the original icon alpha silhouette
+    const maskCanvas = document.createElement('canvas');
+    maskCanvas.width = w;
+    maskCanvas.height = h;
+    const mctx = maskCanvas.getContext('2d');
+    if (mctx) {
+      mctx.drawImage(baseCanvas, 0, 0, w, h);
+    }
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.05, Math.min(1, options.opacity));
+    ctx.drawImage(img, dx, dy, drawW, drawH);
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.globalAlpha = 1;
+    ctx.drawImage(maskCanvas, 0, 0, w, h);
+    ctx.restore();
+    return canvas;
+  }
+
+  // 'overlay' mode: place custom photo cleanly over the current recolored icon
+  if (item.dstImageData) {
+    const tmp = ensureRecoloredCanvas(item);
+    ctx.drawImage(tmp, 0, 0, w, h);
+  } else {
+    ctx.drawImage(baseCanvas, 0, 0, w, h);
+  }
+  drawCustomLayer();
+  return canvas;
+}
+
+function clearItemAnalysisCaches(item: IconItem): void {
+  item.lumaBounds = undefined;
+  item.tileBounds = undefined;
+  item.edgeDist = undefined;
+  item.bgIsLight = undefined;
+  item.hasTile = undefined;
+  item.maskCacheKey = undefined;
+  item.fgMask = undefined;
+  item.shadowMask = undefined;
+  item.blurHalf = undefined;
+  item.blurHalfW = undefined;
+  item.blurHalfH = undefined;
+  item.blurCacheKey = undefined;
+  item.recoloredDataUrl = null;
+  item.canvasDirty = true;
+  item.previewDirty = true;
+}
+
+export function applyCustomImageToIcon(
+  item: IconItem,
+  img: HTMLImageElement,
+  options: CustomIconOptions,
+  currentSpecKey?: string
+): void {
+  if (!_originalBackups.has(item)) {
+    const backupCanvas = document.createElement('canvas');
+    backupCanvas.width = item.width;
+    backupCanvas.height = item.height;
+    const bctx = backupCanvas.getContext('2d');
+    bctx?.drawImage(item.canvas, 0, 0);
+    _originalBackups.set(item, {
+      src32: item.src32.slice(),
+      width: item.width,
+      height: item.height,
+      canvas: backupCanvas,
+      originalDataUrl: item.originalDataUrl,
+    });
+  }
+
+  const composed = composeCustomIconCanvas(item, img, options);
+  const ctx = composed.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+
+  const w = composed.width;
+  const h = composed.height;
+  const imgData = ctx.getImageData(0, 0, w, h);
+
+  item.width = w;
+  item.height = h;
+  item.dstImageData = imgData;
+  item.dst32 = new Uint32Array(imgData.data.buffer);
+  item.src32 = new Uint32Array(imgData.data.buffer).slice();
+  clearItemAnalysisCaches(item);
+
+  if (options.lockRecolor) {
+    _customLockedItems.add(item);
+    _itemSpecKeys.set(item, `custom:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`);
+  } else {
+    _customLockedItems.delete(item);
+    if (currentSpecKey) {
+      _itemSpecKeys.set(item, currentSpecKey);
+    } else {
+      _itemSpecKeys.delete(item);
+    }
+  }
+}
+
+export function resetIconToOriginal(item: IconItem): boolean {
+  const backup = _originalBackups.get(item);
+  if (!backup) return false;
+  item.width = backup.width;
+  item.height = backup.height;
+  item.src32 = backup.src32.slice();
+  item.originalDataUrl = backup.originalDataUrl;
+  const ctx = item.canvas.getContext('2d');
+  if (ctx) {
+    item.canvas.width = backup.width;
+    item.canvas.height = backup.height;
+    ctx.drawImage(backup.canvas, 0, 0);
+  }
+  _customLockedItems.delete(item);
+  _itemSpecKeys.delete(item);
+  _originalBackups.delete(item);
+  clearItemAnalysisCaches(item);
+  return true;
 }
 
 export async function createDemoIconBlobs(): Promise<Array<{ name: string; blob: Blob }>> {
