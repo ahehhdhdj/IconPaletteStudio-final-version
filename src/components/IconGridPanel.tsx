@@ -75,7 +75,7 @@ const IconThumbCard: React.FC<IconThumbCardProps> = ({
       sizeChanged = true;
     }
     const specKey = getItemSpecKey(item);
-    if (!sizeChanged && specKey && drawnSpecKeyRef.current === specKey) {
+    if (!sizeChanged && !item.previewDirty && specKey && drawnSpecKeyRef.current === specKey) {
       return;
     }
 
@@ -88,6 +88,7 @@ const IconThumbCard: React.FC<IconThumbCardProps> = ({
 
     if (item.dstImageData) {
       ctx.putImageData(item.dstImageData, 0, 0);
+      item.previewDirty = false;
       drawnSpecKeyRef.current = specKey;
     } else {
       ctx.drawImage(item.canvas, 0, 0);
@@ -141,6 +142,7 @@ interface IconGridPanelProps {
   onClearAll: () => void;
   onDeleteById: (id: string) => void;
   onOpenCompare: (id: string) => void;
+  onOpenBatchPhoto: () => void;
   onVisibleIdsRef: React.MutableRefObject<Set<string>>;
   onEnsureItemRecolored: (item: IconItem) => void;
 }
@@ -157,6 +159,7 @@ export const IconGridPanel: React.FC<IconGridPanelProps> = ({
   onClearAll,
   onDeleteById,
   onOpenCompare,
+  onOpenBatchPhoto,
   onVisibleIdsRef,
   onEnsureItemRecolored,
 }) => {
@@ -220,6 +223,14 @@ export const IconGridPanel: React.FC<IconGridPanelProps> = ({
             onChange={(e) => onSearchChange(e.target.value)}
           />
           <span className="sub">Иконок: {items.length}</span>
+          <button
+            type="button"
+            style={{ padding: '5px 10px', fontSize: 12 }}
+            disabled={items.length === 0}
+            onClick={onOpenBatchPhoto}
+          >
+            Фото на все
+          </button>
           <button
             type="button"
             className="danger-btn"

@@ -198,19 +198,28 @@ const _originalBackups = new WeakMap<
     height: number;
     canvas: HTMLCanvasElement;
     originalDataUrl: string | null;
+    lumaBounds?: LumaBounds;
+    bgIsLight?: boolean;
+    hasTile?: boolean;
   }
 >();
 
-export type CustomIconMode = 'replace' | 'tile-mask' | 'overlay';
+export type CustomIconMode = 'under-symbol' | 'replace' | 'tile-mask' | 'overlay';
+export type CustomBlendMode = 'source-over' | 'screen' | 'multiply' | 'soft-light';
 
 export interface CustomIconOptions {
   mode: CustomIconMode;
   fit: 'cover' | 'contain';
-  zoom: number; // 1..2.5
+  zoom: number; // 0.5..2.5
   offsetX: number; // -50..50 (%)
   offsetY: number; // -50..50 (%)
   radius: number; // 0..50 (%)
   opacity: number; // 0.1..1
+  blur?: number; // 0..16 px
+  dim?: number; // 0..85 %
+  blendMode?: CustomBlendMode;
+  symbolColor?: string; // hex for under-symbol mode
+  symbolOpacity?: number; // 0.2..1
   lockRecolor: boolean;
 }
 
@@ -1316,6 +1325,67 @@ function drawRoundedRectPath(
   ctx.closePath();
 }
 
+let _composeMaskCanvas: HTMLCanvasElement | null = null;
+let _composeSymCanvas: HTMLCanvasElement | null = null;
+
+function getScratchCanvas(slot: 'mask' | 'sym', w: number, h: number): HTMLCanvasElement {
+  let c = slot === 'mask' ? _composeMaskCanvas : _composeSymCanvas;
+  if (!c) {
+    c = document.createElement('canvas');
+    if (slot === 'mask') _composeMaskCanvas = c;
+    else _composeSymCanvas = c;
+  }
+  if (c.width !== w || c.height !== h) {
+    c.width = w;
+    c.height = h;
+  }
+  return c;
+}
+
+function drawSymbolLayerFromSource(
+  src32: Uint32Array,
+  w: number,
+  h: number,
+  bounds: LumaBounds,
+  bgIsLight: boolean,
+  symbolHex: string,
+  symbolOpacity: number
+): HTMLCanvasElement {
+  const c = getScratchCanvas('sym', w, h);
+  const sctx = c.getContext('2d');
+  if (!sctx) return c;
+  const imgData = sctx.createImageData(w, h);
+  const out = imgData.data;
+  const [symR, symG, symB] = hexToRgb(symbolHex || '#ffffff');
+  const span = Math.max(1, bounds.hi - bounds.lo);
+  const symAlphaScale = Math.max(0.05, Math.min(1, symbolOpacity));
+
+  for (let i = 0; i < src32.length; i++) {
+    const px = src32[i];
+    const origA = px >>> 24;
+    if (origA < 8) continue;
+    const r = px & 0xff;
+    const g = (px >>> 8) & 0xff;
+    const b = (px >>> 16) & 0xff;
+    const l = (77 * r + 150 * g + 29 * b) >> 8;
+    let t = (l - bounds.lo) / span;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const rawFg = bgIsLight ? 1 - t : t;
+    // Soft threshold isolates the symbol cleanly while preserving anti-aliased edges
+    let fg = (rawFg - 0.16) / 0.54;
+    if (fg <= 0) continue;
+    if (fg > 1) fg = 1;
+    const outIdx = i << 2;
+    out[outIdx] = symR;
+    out[outIdx + 1] = symG;
+    out[outIdx + 2] = symB;
+    out[outIdx + 3] = Math.round(fg * origA * symAlphaScale);
+  }
+  sctx.putImageData(imgData, 0, 0);
+  return c;
+}
+
 export function composeCustomIconCanvas(
   item: IconItem,
   img: HTMLImageElement,
@@ -1326,6 +1396,7 @@ export function composeCustomIconCanvas(
   const w = backup ? backup.width : item.width || 256;
   const h = backup ? backup.height : item.height || 256;
   const baseCanvas = backup ? backup.canvas : item.canvas;
+  const origSrc32 = backup ? backup.src32 : item.src32;
 
   const canvas = targetCanvas || document.createElement('canvas');
   if (canvas.width !== w || canvas.height !== h) {
@@ -1345,53 +1416,93 @@ export function composeCustomIconCanvas(
   const drawH = ih * scaleBase * options.zoom;
   const dx = (w - drawW) / 2 + (options.offsetX / 100) * w;
   const dy = (h - drawH) / 2 + (options.offsetY / 100) * h;
+  const blurPx = Math.max(0, Math.min(20, options.blur ?? 0));
+  const dimAlpha = Math.max(0, Math.min(0.88, (options.dim ?? 0) / 100));
+  const blendMode = options.blendMode || 'source-over';
+  const alpha = Math.max(0.05, Math.min(1, options.opacity));
 
-  const drawCustomLayer = () => {
+  const drawPhotoWithEffects = (clipRadius: boolean) => {
     ctx.save();
-    ctx.globalAlpha = Math.max(0.05, Math.min(1, options.opacity));
-    if (options.mode === 'replace' && options.radius > 0) {
-      drawRoundedRectPath(ctx, w, h, options.radius);
-      ctx.clip();
-    } else if (options.mode === 'overlay' && options.radius > 0) {
+    if (clipRadius && options.radius > 0) {
       drawRoundedRectPath(ctx, w, h, options.radius);
       ctx.clip();
     }
-    ctx.drawImage(img, dx, dy, drawW, drawH);
+    ctx.globalAlpha = alpha;
+    ctx.globalCompositeOperation = options.mode === 'overlay' ? blendMode : 'source-over';
+    if (blurPx > 0) {
+      // Scale blur relative to icon canvas size so previews match full-res exports
+      const scaledBlur = blurPx * (Math.min(w, h) / 192);
+      ctx.filter = `blur(${scaledBlur.toFixed(1)}px)`;
+    }
+    // Slight bleed when blurred prevents transparent edges at canvas borders
+    const bleed = blurPx > 0 ? Math.ceil(blurPx * 1.4 * (Math.min(w, h) / 192)) : 0;
+    ctx.drawImage(img, dx - bleed, dy - bleed, drawW + bleed * 2, drawH + bleed * 2);
+    ctx.filter = 'none';
+    if (dimAlpha > 0) {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = `rgba(0, 0, 0, ${dimAlpha.toFixed(3)})`;
+      ctx.fillRect(0, 0, w, h);
+    }
     ctx.restore();
   };
 
   if (options.mode === 'replace') {
-    drawCustomLayer();
+    drawPhotoWithEffects(true);
     return canvas;
   }
 
-  if (options.mode === 'tile-mask') {
-    // Draw custom image, then clip strictly to the original icon alpha silhouette
-    const maskCanvas = document.createElement('canvas');
-    maskCanvas.width = w;
-    maskCanvas.height = h;
+  if (options.mode === 'tile-mask' || options.mode === 'under-symbol') {
+    drawPhotoWithEffects(false);
+
+    // Clip photo + dim strictly to the original icon alpha silhouette
+    const maskCanvas = getScratchCanvas('mask', w, h);
     const mctx = maskCanvas.getContext('2d');
     if (mctx) {
+      mctx.clearRect(0, 0, w, h);
       mctx.drawImage(baseCanvas, 0, 0, w, h);
     }
     ctx.save();
-    ctx.globalAlpha = Math.max(0.05, Math.min(1, options.opacity));
-    ctx.drawImage(img, dx, dy, drawW, drawH);
     ctx.globalCompositeOperation = 'destination-in';
     ctx.globalAlpha = 1;
     ctx.drawImage(maskCanvas, 0, 0, w, h);
     ctx.restore();
+
+    if (options.mode === 'under-symbol') {
+      const bounds =
+        backup?.lumaBounds ?? item.lumaBounds ?? computeIconLumaBounds(origSrc32);
+      const bgIsLight =
+        backup?.bgIsLight ??
+        item.bgIsLight ??
+        detectSourceBgIsLight(origSrc32, w, h, bounds);
+      const symCanvas = drawSymbolLayerFromSource(
+        origSrc32,
+        w,
+        h,
+        bounds,
+        bgIsLight,
+        options.symbolColor || '#ffffff',
+        options.symbolOpacity ?? 1
+      );
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.drawImage(symCanvas, 0, 0, w, h);
+      ctx.restore();
+    }
     return canvas;
   }
 
   // 'overlay' mode: place custom photo cleanly over the current recolored icon
-  if (item.dstImageData) {
+  if (item.dstImageData && !backup) {
+    const tmp = ensureRecoloredCanvas(item);
+    ctx.drawImage(tmp, 0, 0, w, h);
+  } else if (item.dstImageData && !_customLockedItems.has(item)) {
     const tmp = ensureRecoloredCanvas(item);
     ctx.drawImage(tmp, 0, 0, w, h);
   } else {
     ctx.drawImage(baseCanvas, 0, 0, w, h);
   }
-  drawCustomLayer();
+  drawPhotoWithEffects(true);
   return canvas;
 }
 
@@ -1431,6 +1542,9 @@ export function applyCustomImageToIcon(
       height: item.height,
       canvas: backupCanvas,
       originalDataUrl: item.originalDataUrl,
+      lumaBounds: item.lumaBounds,
+      bgIsLight: item.bgIsLight,
+      hasTile: item.hasTile,
     });
   }
 

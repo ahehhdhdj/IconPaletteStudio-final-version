@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type JSZip from 'jszip';
+import { BatchPhotoModal } from './components/BatchPhotoModal';
 import { CompareModal } from './components/CompareModal';
 import { Header } from './components/Header';
 import { IconGridPanel } from './components/IconGridPanel';
@@ -38,6 +39,7 @@ import {
   createIconItemFromBlob,
   deliverFile,
   getExportData,
+  hasOriginalIconBackup,
   hexToRgb,
   makePaletteSpecKey,
   normalizeHex,
@@ -97,6 +99,22 @@ const DEFAULT_UI_PREFS: UiPrefs = {
     dim: 42,
     surfaceOpacity: 82,
   },
+};
+
+const DEFAULT_BATCH_PHOTO_OPTS: CustomIconOptions = {
+  mode: 'under-symbol',
+  fit: 'cover',
+  zoom: 1,
+  offsetX: 0,
+  offsetY: 0,
+  radius: 22,
+  opacity: 1,
+  blur: 0,
+  dim: 28,
+  blendMode: 'source-over',
+  symbolColor: '#ffffff',
+  symbolOpacity: 1,
+  lockRecolor: true,
 };
 
 function sanitizeMtzFileName(rawName: string): string {
@@ -212,6 +230,14 @@ export function App() {
   const [wallpaperUrl, setWallpaperUrl] = useState<string | null>(null);
   const wallpaperUrlRef = useRef<string | null>(null);
 
+  const [batchPhotoOpen, setBatchPhotoOpen] = useState(false);
+  const [batchPhotoImg, setBatchPhotoImg] = useState<HTMLImageElement | null>(null);
+  const batchPhotoUrlRef = useRef<string | null>(null);
+  const [batchPhotoFileName, setBatchPhotoFileName] = useState('');
+  const [batchPhotoOpts, setBatchPhotoOpts] = useState<CustomIconOptions>(
+    DEFAULT_BATCH_PHOTO_OPTS
+  );
+
   useEffect(() => {
     let active = true;
     loadWebMtzDirHandle().then((handle) => {
@@ -230,6 +256,10 @@ export function App() {
       if (wallpaperUrlRef.current) {
         URL.revokeObjectURL(wallpaperUrlRef.current);
         wallpaperUrlRef.current = null;
+      }
+      if (batchPhotoUrlRef.current) {
+        URL.revokeObjectURL(batchPhotoUrlRef.current);
+        batchPhotoUrlRef.current = null;
       }
     };
   }, []);
@@ -913,6 +943,77 @@ export function App() {
     [buildSpec]
   );
 
+  const handlePickBatchPhoto = useCallback((file: File) => {
+    const nextUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      if (batchPhotoUrlRef.current) {
+        URL.revokeObjectURL(batchPhotoUrlRef.current);
+      }
+      batchPhotoUrlRef.current = nextUrl;
+      setBatchPhotoImg(img);
+      setBatchPhotoFileName(file.name);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(nextUrl);
+      setStatusText('Не удалось загрузить изображение');
+    };
+    img.src = nextUrl;
+  }, []);
+
+  const handleClearBatchPhoto = useCallback(() => {
+    if (batchPhotoUrlRef.current) {
+      URL.revokeObjectURL(batchPhotoUrlRef.current);
+      batchPhotoUrlRef.current = null;
+    }
+    setBatchPhotoImg(null);
+    setBatchPhotoFileName('');
+  }, []);
+
+  const handleApplyBatchPhoto = useCallback(() => {
+    if (!batchPhotoImg) return;
+    const all = itemsRef.current;
+    if (!all.length) return;
+    const spec = latestSpecRef.current ?? buildSpec();
+    latestSpecRef.current = spec;
+    const specKey = makePaletteSpecKey(spec);
+    const lock = batchPhotoOpts.lockRecolor;
+    const t0 = performance.now();
+
+    for (let i = 0; i < all.length; i++) {
+      applyCustomImageToIcon(
+        all[i],
+        batchPhotoImg,
+        batchPhotoOpts,
+        lock ? undefined : specKey
+      );
+    }
+
+    setRenderSeq((s) => s + 1);
+    setBatchPhotoOpen(false);
+    const dt = (performance.now() - t0).toFixed(0);
+    setStatusText(`Фото применено к иконкам: ${all.length} (${dt} мс)`);
+  }, [batchPhotoImg, batchPhotoOpts, buildSpec]);
+
+  const handleResetAllIcons = useCallback(() => {
+    const all = itemsRef.current;
+    const spec = latestSpecRef.current ?? buildSpec();
+    latestSpecRef.current = spec;
+    let restored = 0;
+    for (let i = 0; i < all.length; i++) {
+      if (resetIconToOriginal(all[i])) {
+        recolorItemPixels(all[i], spec, true);
+        restored++;
+      }
+    }
+    if (restored > 0) {
+      setRenderSeq((s) => s + 1);
+      setStatusText(`Сброшены фото у иконок: ${restored}`);
+    }
+  }, [buildSpec]);
+
+  const hasAnyBackup = batchPhotoOpen && items.some((item) => hasOriginalIconBackup(item));
+
   const selectedItem = selectedId
     ? items.find((item) => item.id === selectedId) ?? null
     : null;
@@ -1041,6 +1142,16 @@ export function App() {
               if (target) ensureItemRecolored(target);
               setSelectedId(id);
             }}
+            onOpenBatchPhoto={() => {
+              const spec = latestSpecRef.current ?? buildSpec();
+              latestSpecRef.current = spec;
+              // Ensure preview icons are up to date before opening modal
+              const sample = itemsRef.current.slice(0, 6);
+              for (let i = 0; i < sample.length; i++) {
+                recolorItemPixels(sample[i], spec);
+              }
+              setBatchPhotoOpen(true);
+            }}
           />
         </main>
       )}
@@ -1054,6 +1165,22 @@ export function App() {
         onDownload={handleDownloadSingle}
         onApplyCustomImage={handleApplyCustomImage}
         onResetIcon={handleResetIcon}
+      />
+
+      <BatchPhotoModal
+        open={batchPhotoOpen}
+        items={items}
+        gridClass={gridClass}
+        img={batchPhotoImg}
+        fileName={batchPhotoFileName}
+        opts={batchPhotoOpts}
+        hasAnyBackup={hasAnyBackup}
+        onPickFile={handlePickBatchPhoto}
+        onClearDraft={handleClearBatchPhoto}
+        onOptsChange={setBatchPhotoOpts}
+        onApplyAll={handleApplyBatchPhoto}
+        onResetAll={handleResetAllIcons}
+        onClose={() => setBatchPhotoOpen(false)}
       />
     </>
   );
