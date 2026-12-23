@@ -24,6 +24,7 @@ import type {
   UiPrefs,
 } from './types/icon';
 import {
+  buildHonorThemeArchive,
   buildMtzArchive,
   buildZipArchive,
   extractImagesFromFileList,
@@ -105,6 +106,16 @@ const DEFAULT_UI_PREFS: UiPrefs = {
     themeDesigner: '',
     wallpaperTarget: 'none',
   },
+  honorExport: {
+    format: 'hnt',
+    fileName: 'recolored_theme.hnt',
+    overwrite: true,
+    includeTemplateLayers: true,
+    themeTitle: '',
+    themeAuthor: '',
+    themeDesigner: '',
+    wallpaperTarget: 'none',
+  },
   wallpaper: {
     enabled: true,
     hasImage: false,
@@ -172,6 +183,25 @@ function loadInitialUiPrefs(): UiPrefs {
           ...(parsed.mtzExport || {}),
           autoDetectPolarity: parsed.mtzExport?.autoDetectPolarity ?? true,
           globalAutoTheme: parsed.mtzExport?.globalAutoTheme ?? 'full',
+        },
+        honorExport: {
+          ...DEFAULT_UI_PREFS.honorExport,
+          ...(parsed.honorExport || {}),
+          format:
+            parsed.honorExport?.format === 'hwt' ||
+            (!parsed.honorExport && parsed.mtzExport?.honorFormat === 'hwt')
+              ? 'hwt'
+              : 'hnt',
+          includeTemplateLayers:
+            parsed.honorExport?.includeTemplateLayers ??
+            parsed.mtzExport?.honorTemplateLayers ??
+            true,
+          themeTitle: parsed.honorExport?.themeTitle ?? parsed.mtzExport?.themeTitle ?? '',
+          themeAuthor: parsed.honorExport?.themeAuthor ?? parsed.mtzExport?.themeAuthor ?? '',
+          themeDesigner:
+            parsed.honorExport?.themeDesigner ?? parsed.mtzExport?.themeDesigner ?? '',
+          wallpaperTarget:
+            parsed.honorExport?.wallpaperTarget ?? parsed.mtzExport?.wallpaperTarget ?? 'none',
         },
         wallpaper: {
           ...DEFAULT_UI_PREFS.wallpaper,
@@ -261,6 +291,11 @@ export function App() {
   const mtzWallpaperUrlRef = useRef<string | null>(null);
   const mtzWallpaperBlobRef = useRef<Blob | null>(null);
 
+  const [honorWallpaperUrl, setHonorWallpaperUrl] = useState<string | null>(null);
+  const [honorWallpaperName, setHonorWallpaperName] = useState('');
+  const honorWallpaperUrlRef = useRef<string | null>(null);
+  const honorWallpaperBlobRef = useRef<Blob | null>(null);
+
   const [batchPhotoOpen, setBatchPhotoOpen] = useState(false);
   const [wallpaperMatchOpen, setWallpaperMatchOpen] = useState(false);
   const [presetTransferOpen, setPresetTransferOpen] = useState(false);
@@ -293,6 +328,10 @@ export function App() {
       if (mtzWallpaperUrlRef.current) {
         URL.revokeObjectURL(mtzWallpaperUrlRef.current);
         mtzWallpaperUrlRef.current = null;
+      }
+      if (honorWallpaperUrlRef.current) {
+        URL.revokeObjectURL(honorWallpaperUrlRef.current);
+        honorWallpaperUrlRef.current = null;
       }
       if (batchPhotoUrlRef.current) {
         URL.revokeObjectURL(batchPhotoUrlRef.current);
@@ -1186,6 +1225,85 @@ export function App() {
     }
   };
 
+  const handleExportHonor = async () => {
+    const current = itemsRef.current;
+    const format = uiPrefs.honorExport.format === 'hwt' ? 'hwt' : 'hnt';
+    const includeTemplateLayers = uiPrefs.honorExport.includeTemplateLayers !== false;
+    if (!current.length && !includeTemplateLayers) {
+      setStatusText('Сначала загрузите иконки или включите слои оформления Honor');
+      return;
+    }
+    try {
+      setStatusText(`Сборка темы Honor (.${format})...`);
+      if (current.length) {
+        ensureAllItemsRecolored(current);
+      }
+      const paletteSpec = current.length ? latestSpecRef.current ?? buildSpec() : buildSpec();
+      const wpTarget = uiPrefs.honorExport.wallpaperTarget ?? 'none';
+      const wpBlob =
+        wpTarget !== 'none'
+          ? honorWallpaperBlobRef.current ?? (await loadWallpaperBlob())
+          : null;
+      const blob = await buildHonorThemeArchive(current, {
+        format,
+        themeTitle: uiPrefs.honorExport.themeTitle,
+        themeAuthor: uiPrefs.honorExport.themeAuthor,
+        themeDesigner: uiPrefs.honorExport.themeDesigner,
+        wallpaperBlob: wpBlob,
+        wallpaperTarget: wpTarget,
+        includeTemplateLayers,
+        paletteSpec,
+        iconShape: uiPrefs.shape,
+      });
+      const baseName = (uiPrefs.honorExport.fileName || 'recolored_theme')
+        .replace(/[\\/:*?"<>|]/g, '_')
+        .trim()
+        .replace(/\.(hnt|hwt|mtz)$/i, '');
+      const fileName = `${baseName || 'recolored_theme'}.${format}`;
+      const authorLabel = (uiPrefs.honorExport.themeAuthor || '').trim();
+      const wpIncluded = Boolean(wpBlob && wpTarget !== 'none');
+      const details = [
+        `${current.length} иконок`,
+        includeTemplateLayers ? 'слои: фон+маска+рамка' : null,
+        authorLabel ? `автор: ${authorLabel}` : null,
+        wpIncluded ? 'с обоями' : 'без обоев',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
+      if (isNativeAndroid() && uiPrefs.mtzExport.folderUri) {
+        const saved = await saveBlobToNativeFolder(
+          uiPrefs.mtzExport.folderUri,
+          fileName,
+          'application/octet-stream',
+          blob,
+          uiPrefs.honorExport.overwrite
+        );
+        setStatusText(
+          `Honor .${format} сохранён: ${uiPrefs.mtzExport.folderName}/${saved.fileName} (${details})`
+        );
+        return;
+      }
+      if (webMtzDirHandleRef.current) {
+        const savedName = await writeBlobToWebDirectory(
+          webMtzDirHandleRef.current,
+          fileName,
+          blob,
+          uiPrefs.honorExport.overwrite
+        );
+        setStatusText(
+          `Honor .${format} сохранён: ${uiPrefs.mtzExport.folderName || webMtzDirHandleRef.current.name}/${savedName} (${details})`
+        );
+        return;
+      }
+      await deliverFile(fileName, 'application/octet-stream', blob);
+      setStatusText(`Honor .${format} готов (${details})`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatusText(`Ошибка сборки Honor .${format}: ${msg}`);
+    }
+  };
+
   const handleUploadWallpaper = useCallback(async (file: File) => {
     if (!file.type.startsWith('image/')) {
       setStatusText('Выберите изображение для обоев');
@@ -1264,6 +1382,67 @@ export function App() {
     setMtzWallpaperName('');
     setStatusText('Для MTZ будут использоваться обои приложения');
   }, []);
+
+  const handleUploadHonorWallpaper = useCallback((file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setStatusText('Выберите изображение для обоев Honor');
+      return;
+    }
+    if (honorWallpaperUrlRef.current) {
+      URL.revokeObjectURL(honorWallpaperUrlRef.current);
+    }
+    const nextUrl = URL.createObjectURL(file);
+    honorWallpaperUrlRef.current = nextUrl;
+    honorWallpaperBlobRef.current = file;
+    setHonorWallpaperUrl(nextUrl);
+    setHonorWallpaperName(file.name);
+    setUiPrefs((prev) => ({
+      ...prev,
+      honorExport: {
+        ...prev.honorExport,
+        wallpaperTarget:
+          !prev.honorExport.wallpaperTarget || prev.honorExport.wallpaperTarget === 'none'
+            ? 'both'
+            : prev.honorExport.wallpaperTarget,
+      },
+    }));
+    setStatusText(`Обои для Honor выбраны: ${file.name}`);
+  }, []);
+
+  const handleClearHonorWallpaper = useCallback(() => {
+    if (honorWallpaperUrlRef.current) {
+      URL.revokeObjectURL(honorWallpaperUrlRef.current);
+      honorWallpaperUrlRef.current = null;
+    }
+    honorWallpaperBlobRef.current = null;
+    setHonorWallpaperUrl(null);
+    setHonorWallpaperName('');
+    setStatusText('Для Honor будут использоваться обои приложения');
+  }, []);
+
+  const handleCopyMtzToHonor = useCallback(() => {
+    setUiPrefs((prev) => ({
+      ...prev,
+      honorExport: {
+        ...prev.honorExport,
+        themeTitle: prev.mtzExport.themeTitle || '',
+        themeAuthor: prev.mtzExport.themeAuthor || '',
+        themeDesigner: prev.mtzExport.themeDesigner || '',
+        wallpaperTarget: prev.mtzExport.wallpaperTarget ?? 'none',
+      },
+    }));
+    if (mtzWallpaperBlobRef.current) {
+      if (honorWallpaperUrlRef.current) {
+        URL.revokeObjectURL(honorWallpaperUrlRef.current);
+      }
+      const nextUrl = URL.createObjectURL(mtzWallpaperBlobRef.current);
+      honorWallpaperUrlRef.current = nextUrl;
+      honorWallpaperBlobRef.current = mtzWallpaperBlobRef.current;
+      setHonorWallpaperUrl(nextUrl);
+      setHonorWallpaperName(mtzWallpaperName);
+    }
+    setStatusText('Название, автор, дизайнер и обои скопированы из MTZ в Honor');
+  }, [mtzWallpaperName]);
 
   const handleApplyCustomImage = useCallback(
     (item: IconItem, img: HTMLImageElement, options: CustomIconOptions) => {
@@ -1408,6 +1587,24 @@ export function App() {
           <button
             type="button"
             role="tab"
+            aria-selected={activeTab === 'mtz'}
+            className={`workspace-tab${activeTab === 'mtz' ? ' active' : ''}`}
+            onClick={() => setActiveTab('mtz')}
+          >
+            MTZ
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'honor'}
+            className={`workspace-tab${activeTab === 'honor' ? ' active' : ''}`}
+            onClick={() => setActiveTab('honor')}
+          >
+            Honor
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeTab === 'settings'}
             className={`workspace-tab${activeTab === 'settings' ? ' active' : ''}`}
             onClick={() => setActiveTab('settings')}
@@ -1420,13 +1617,16 @@ export function App() {
         </div>
       </div>
 
-      {activeTab === 'settings' ? (
+      {activeTab !== 'studio' ? (
         <SettingsPanel
+          section={activeTab}
           uiPrefs={uiPrefs}
           onUpdateUiPrefs={updateUiPrefs}
           onPickMtzFolder={handlePickMtzFolder}
           onClearMtzFolder={handleClearMtzFolder}
           onExportMtzNow={handleExportMtz}
+          onExportHonorNow={handleExportHonor}
+          onCopyMtzToHonor={handleCopyMtzToHonor}
           wallpaperUrl={wallpaperUrl}
           onUploadWallpaper={handleUploadWallpaper}
           onClearWallpaper={handleClearWallpaper}
@@ -1434,6 +1634,10 @@ export function App() {
           mtzWallpaperName={mtzWallpaperName}
           onUploadMtzWallpaper={handleUploadMtzWallpaper}
           onClearMtzWallpaper={handleClearMtzWallpaper}
+          honorWallpaperUrl={honorWallpaperUrl}
+          honorWallpaperName={honorWallpaperName}
+          onUploadHonorWallpaper={handleUploadHonorWallpaper}
+          onClearHonorWallpaper={handleClearHonorWallpaper}
           onOpenWallpaperMatch={() => setWallpaperMatchOpen(true)}
           onOpenPresetTransfer={() => setPresetTransferOpen(true)}
           hasIcons={items.length > 0}

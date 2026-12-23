@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import type {
+  HonorThemeFormat,
   IconItem,
   IconShape,
   MtzGlobalThemeMode,
@@ -368,11 +369,12 @@ interface GlobalMtzLayers {
 async function buildGlobalMtzLayers(
   spec: PaletteSpec,
   shape: IconShape,
-  mode: MtzGlobalThemeMode
+  mode: MtzGlobalThemeMode,
+  maskFillColor = '#ffffff'
 ): Promise<GlobalMtzLayers> {
   const size = 256;
 
-  // 1. Mask stencil (opaque white shape, transparent exterior)
+  // 1. Mask stencil (opaque shape, transparent exterior; white for MIUI/HyperOS, black for Honor/Huawei)
   const maskCanvas = document.createElement('canvas');
   maskCanvas.width = size;
   maskCanvas.height = size;
@@ -381,7 +383,7 @@ async function buildGlobalMtzLayers(
     throw new Error('Canvas недоступен для генерации icon_mask.png');
   }
   traceShapePath(maskCtx, size, shape);
-  maskCtx.fillStyle = '#ffffff';
+  maskCtx.fillStyle = maskFillColor;
   maskCtx.fill();
   const maskBytes = await canvasToPngBytes(maskCanvas);
 
@@ -786,6 +788,111 @@ export async function buildMtzArchive(
     ].join('\n');
     outerZip.file('description.xml', descXml);
   }
+
+  return outerZip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
+}
+
+export interface HonorBuildOptions {
+  format?: HonorThemeFormat;
+  themeTitle?: string;
+  themeAuthor?: string;
+  themeDesigner?: string;
+  wallpaperBlob?: Blob | null;
+  wallpaperTarget?: MtzWallpaperTarget;
+  includeTemplateLayers?: boolean;
+  paletteSpec?: PaletteSpec;
+  iconShape?: IconShape;
+}
+
+export async function buildHonorThemeArchive(
+  items: IconItem[],
+  options?: HonorBuildOptions
+): Promise<Blob> {
+  const format: HonorThemeFormat = options?.format === 'hwt' ? 'hwt' : 'hnt';
+  const rootTag = format === 'hnt' ? 'HnTheme' : 'HwTheme';
+
+  const titleTrim = (options?.themeTitle || '').trim() || 'Recolored Icons';
+  const authorTrim = (options?.themeAuthor || '').trim() || 'Icon Palette Studio';
+  const designerTrim = (options?.themeDesigner || '').trim() || authorTrim;
+
+  const wpTarget: MtzWallpaperTarget = options?.wallpaperTarget ?? 'none';
+  const includeHomeWp =
+    Boolean(options?.wallpaperBlob) && (wpTarget === 'both' || wpTarget === 'home');
+  const includeLockWp =
+    Boolean(options?.wallpaperBlob) && (wpTarget === 'both' || wpTarget === 'lock');
+
+  const wallpaperJpegBytes =
+    options?.wallpaperBlob && (includeHomeWp || includeLockWp)
+      ? await convertBlobToJpegBytes(options.wallpaperBlob)
+      : null;
+
+  const includeLayers = options?.includeTemplateLayers !== false;
+  const layers =
+    includeLayers && options?.paletteSpec
+      ? await buildGlobalMtzLayers(
+          options.paletteSpec,
+          options.iconShape ?? 'shape-rounded',
+          'layers',
+          '#000000'
+        )
+      : null;
+
+  const innerZip = new JSZip();
+  const usedNames = new Set<string>();
+  const reservedNames = new Set<string>(
+    layers ? ['icon_background_01.png', 'icon_mask.png', 'icon_border.png'] : []
+  );
+
+  for (const item of items) {
+    const exp = await getExportData(item);
+    const bytes = new Uint8Array(await exp.blob.arrayBuffer());
+    const cleanBase = baseFileName(exp.fileName || item.name) || 'icon.png';
+    if (reservedNames.has(cleanBase.toLowerCase())) continue;
+    const uniqueName = uniqueExportName(cleanBase, usedNames);
+    innerZip.file(uniqueName, bytes);
+  }
+
+  if (layers) {
+    // Official Honor / Huawei third-party icon adaptation layers
+    innerZip.file('icon_background_01.png', layers.backgroundBytes);
+    innerZip.file('icon_mask.png', layers.maskBytes);
+    innerZip.file('icon_border.png', layers.borderBytes);
+  }
+
+  const innerBytes = await innerZip.generateAsync({
+    type: 'uint8array',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
+
+  const outerZip = new JSZip();
+  outerZip.file('icons', innerBytes);
+
+  if (wallpaperJpegBytes) {
+    if (includeHomeWp) {
+      outerZip.file('wallpaper/home_wallpaper_0.jpg', wallpaperJpegBytes);
+    }
+    if (includeLockWp) {
+      outerZip.file('unlock/unlock_wallpaper_0.jpg', wallpaperJpegBytes);
+    }
+  }
+
+  const descXml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    `<${rootTag}>`,
+    `  <title>${escapeXml(titleTrim)}</title>`,
+    `  <designer>${escapeXml(designerTrim)}</designer>`,
+    `  <author>${escapeXml(authorTrim)}</author>`,
+    '  <screen>FHD</screen>',
+    '  <version>1.0.0</version>',
+    `  <briefInfo>${escapeXml('Created with Icon Palette Studio')}</briefInfo>`,
+    `</${rootTag}>`,
+  ].join('\n');
+  outerZip.file('description.xml', descXml);
 
   return outerZip.generateAsync({
     type: 'blob',

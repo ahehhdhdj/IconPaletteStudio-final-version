@@ -1219,6 +1219,11 @@ body.has-wallpaper .workspace-tab-meta {
   align-items: start;
 }
 
+.settings-grid-single {
+  grid-template-columns: minmax(0, 760px);
+  justify-content: center;
+}
+
 .settings-path-box {
   background: var(--panel-solid);
   border: 1px solid var(--border);
@@ -1749,6 +1754,18 @@ input[type="range"]::-moz-range-thumb {
 
   .workspace-tabs-wrap {
     padding: 12px calc(12px + env(safe-area-inset-right)) 0 calc(12px + env(safe-area-inset-left));
+  }
+
+  .workspace-tabs {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .workspace-tab {
+    padding: 7px 6px;
+    font-size: 12px;
+    text-align: center;
   }
 
   main,

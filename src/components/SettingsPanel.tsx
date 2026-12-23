@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import type {
   DayThemePresetId,
+  HonorThemeFormat,
   IconShape,
   MtzGlobalThemeMode,
   MtzWallpaperTarget,
@@ -19,11 +20,14 @@ import {
 } from '../utils/themePresets';
 
 interface SettingsPanelProps {
+  section: 'mtz' | 'honor' | 'settings';
   uiPrefs: UiPrefs;
   onUpdateUiPrefs: (patch: Partial<UiPrefs>) => void;
   onPickMtzFolder: () => void;
   onClearMtzFolder: () => void;
   onExportMtzNow: () => void;
+  onExportHonorNow: () => void;
+  onCopyMtzToHonor: () => void;
   wallpaperUrl: string | null;
   onUploadWallpaper: (file: File) => void;
   onClearWallpaper: () => void;
@@ -31,6 +35,10 @@ interface SettingsPanelProps {
   mtzWallpaperName: string;
   onUploadMtzWallpaper: (file: File) => void;
   onClearMtzWallpaper: () => void;
+  honorWallpaperUrl: string | null;
+  honorWallpaperName: string;
+  onUploadHonorWallpaper: (file: File) => void;
+  onClearHonorWallpaper: () => void;
   onOpenWallpaperMatch: () => void;
   onOpenPresetTransfer: () => void;
   hasIcons: boolean;
@@ -59,12 +67,22 @@ const SHAPE_OPTIONS: Array<{ value: IconShape; label: string }> = [
   { value: 'shape-square', label: 'Квадрат' },
 ];
 
+const WP_TARGET_OPTIONS: ReadonlyArray<{ id: MtzWallpaperTarget; label: string }> = [
+  { id: 'none', label: 'Нет' },
+  { id: 'both', label: 'Везде' },
+  { id: 'home', label: 'Раб. стол' },
+  { id: 'lock', label: 'Блокировка' },
+];
+
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
+  section,
   uiPrefs,
   onUpdateUiPrefs,
   onPickMtzFolder,
   onClearMtzFolder,
   onExportMtzNow,
+  onExportHonorNow,
+  onCopyMtzToHonor,
   wallpaperUrl,
   onUploadWallpaper,
   onClearWallpaper,
@@ -72,6 +90,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   mtzWallpaperName,
   onUploadMtzWallpaper,
   onClearMtzWallpaper,
+  honorWallpaperUrl,
+  honorWallpaperName,
+  onUploadHonorWallpaper,
+  onClearHonorWallpaper,
   onOpenWallpaperMatch,
   onOpenPresetTransfer,
   hasIcons,
@@ -80,18 +102,32 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 }) => {
   const wallpaperInputRef = useRef<HTMLInputElement>(null);
   const mtzWallpaperInputRef = useRef<HTMLInputElement>(null);
+  const honorWallpaperInputRef = useRef<HTMLInputElement>(null);
+
   const nativeAndroid = isNativeAndroid();
   const webDirSupported = supportsWebDirectorySavePicker();
   const folderSelectionSupported = nativeAndroid || webDirSupported;
 
-  const { mtzExport, themeVariants, themeMode, wallpaper } = uiPrefs;
+  const { mtzExport, honorExport, themeVariants, themeMode, wallpaper } = uiPrefs;
   const hasSelectedFolder = Boolean(mtzExport.folderName);
+
   const mtzWpTarget: MtzWallpaperTarget = mtzExport.wallpaperTarget ?? 'none';
   const mtzGlobalMode: MtzGlobalThemeMode = mtzExport.globalAutoTheme ?? 'full';
   const canExportMtz = hasIcons || mtzGlobalMode !== 'off';
   const effectiveMtzWpUrl = mtzWallpaperUrl || wallpaperUrl;
   const effectiveMtzWpLabel = mtzWallpaperUrl
     ? mtzWallpaperName || 'Обои для MTZ'
+    : wallpaperUrl
+      ? `Из фона приложения${wallpaper.fileName ? ` · ${wallpaper.fileName}` : ''}`
+      : '';
+
+  const honorFormat: HonorThemeFormat = honorExport.format === 'hwt' ? 'hwt' : 'hnt';
+  const honorTemplateLayers = honorExport.includeTemplateLayers !== false;
+  const honorWpTarget: MtzWallpaperTarget = honorExport.wallpaperTarget ?? 'none';
+  const canExportHonor = hasIcons || honorTemplateLayers;
+  const effectiveHonorWpUrl = honorWallpaperUrl || wallpaperUrl;
+  const effectiveHonorWpLabel = honorWallpaperUrl
+    ? honorWallpaperName || 'Обои для Honor'
     : wallpaperUrl
       ? `Из фона приложения${wallpaper.fileName ? ` · ${wallpaper.fileName}` : ''}`
       : '';
@@ -175,16 +211,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
     });
   };
 
-  const handleFileNameChange = (value: string) => {
-    onUpdateUiPrefs({
-      mtzExport: {
-        ...mtzExport,
-        fileName: value,
-      },
-    });
-  };
-
-  const handleFileNameBlur = () => {
+  const handleMtzFileNameBlur = () => {
     const cleaned = (mtzExport.fileName || '')
       .replace(/[\\/:*?"<>|]/g, '_')
       .trim();
@@ -202,6 +229,639 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       });
     }
   };
+
+  const handleHonorFileNameBlur = () => {
+    const cleaned = (honorExport.fileName || '')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .trim();
+    const base = cleaned.replace(/\.(hnt|hwt|mtz)$/i, '');
+    const normalized = `${base || 'recolored_theme'}.${honorFormat}`;
+    if (normalized !== honorExport.fileName) {
+      onUpdateUiPrefs({
+        honorExport: {
+          ...honorExport,
+          fileName: normalized,
+        },
+      });
+    }
+  };
+
+  const renderFolderBlock = (label: string) => (
+    <div className="color-box">
+      <div className="color-top">
+        <span>{label}</span>
+      </div>
+      <div className="settings-path-box">
+        {hasSelectedFolder
+          ? mtzExport.folderName
+          : nativeAndroid
+            ? 'Не выбрана (открывается системный выбор куда сохранить)'
+            : 'Не выбрана (стандартное скачивание браузера)'}
+      </div>
+      <div className="btn-row" style={{ marginTop: 10 }}>
+        <button
+          type="button"
+          className="primary"
+          onClick={onPickMtzFolder}
+          disabled={!folderSelectionSupported}
+        >
+          {hasSelectedFolder ? 'Изменить папку сохранения' : 'Выбрать папку сохранения'}
+        </button>
+        {hasSelectedFolder && (
+          <button type="button" onClick={onClearMtzFolder}>
+            Сбросить папку
+          </button>
+        )}
+      </div>
+      {!folderSelectionSupported && (
+        <div className="sub" style={{ marginTop: 8 }}>
+          Прямое сохранение в выбранную папку поддерживается в Android APK и в
+          настольных браузерах Chrome / Edge.
+        </div>
+      )}
+    </div>
+  );
+
+  if (section === 'mtz') {
+    return (
+      <section className="settings-shell" aria-label="Настройки темы MTZ">
+        <div className="settings-grid settings-grid-single">
+          <div className="card">
+            <div className="card-title">Тема MTZ (Xiaomi / POCO / Redmi)</div>
+
+            {renderFolderBlock('Папка назначения')}
+
+            <div className="color-box">
+              <div className="color-top">
+                <label htmlFor="mtzFileNameInput">Имя MTZ-файла</label>
+              </div>
+              <input
+                id="mtzFileNameInput"
+                type="text"
+                value={mtzExport.fileName}
+                onChange={(e) =>
+                  onUpdateUiPrefs({
+                    mtzExport: {
+                      ...mtzExport,
+                      fileName: e.target.value,
+                    },
+                  })
+                }
+                onBlur={handleMtzFileNameBlur}
+                placeholder="recolored_theme.mtz"
+              />
+            </div>
+
+            <div className="color-box">
+              <div className="color-top" style={{ marginBottom: 0 }}>
+                <span>Если файл уже есть в папке</span>
+                <button
+                  type="button"
+                  className={`ui-pill${mtzExport.overwrite ? ' active' : ''}`}
+                  onClick={() =>
+                    onUpdateUiPrefs({
+                      mtzExport: {
+                        ...mtzExport,
+                        overwrite: !mtzExport.overwrite,
+                      },
+                    })
+                  }
+                >
+                  {mtzExport.overwrite ? 'Перезаписывать' : 'Создавать новый'}
+                </button>
+              </div>
+              <div className="sub" style={{ marginTop: 6 }}>
+                {mtzExport.overwrite
+                  ? 'Старый MTZ с таким именем будет заменён новым.'
+                  : 'Будет сохранён новый файл с номером в имени, чтобы не затирать старую тему.'}
+              </div>
+            </div>
+
+            <div className="color-box">
+              <div className="color-top" style={{ marginBottom: 0 }}>
+                <span>Авто-определение фона/символа</span>
+                <button
+                  type="button"
+                  className={`ui-pill${mtzExport.autoDetectPolarity !== false ? ' active' : ''}`}
+                  onClick={() =>
+                    onUpdateUiPrefs({
+                      mtzExport: {
+                        ...mtzExport,
+                        autoDetectPolarity: mtzExport.autoDetectPolarity === false,
+                      },
+                    })
+                  }
+                >
+                  {mtzExport.autoDetectPolarity !== false ? 'Вкл' : 'Выкл'}
+                </button>
+              </div>
+              <div className="sub" style={{ marginTop: 6 }}>
+                {mtzExport.autoDetectPolarity !== false
+                  ? 'Автоматически определяет фон и знак по краевым пикселям каждой иконки при сборке MTZ для защиты от инверсии.'
+                  : 'Использовать общий ручной режим полярности без индивидуальной адаптации иконок.'}
+              </div>
+            </div>
+
+            <div className="color-box">
+              <div className="color-top">
+                <span>Автоперекрас всех иконок системы</span>
+              </div>
+              <div
+                className="glow-quick-pos"
+                role="group"
+                aria-label="Режим автоперекраса всех иконок в MTZ"
+                style={{ marginBottom: 6 }}
+              >
+                {(
+                  [
+                    { id: 'off', label: 'Выкл' },
+                    { id: 'layers', label: 'Фон + рамка' },
+                    { id: 'full', label: 'Полный' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`ui-pill${mtzGlobalMode === opt.id ? ' active' : ''}`}
+                    onClick={() =>
+                      onUpdateUiPrefs({
+                        mtzExport: {
+                          ...mtzExport,
+                          globalAutoTheme: opt.id,
+                        },
+                      })
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <div className="sub" style={{ marginTop: 6 }}>
+                {mtzGlobalMode === 'full'
+                  ? 'Вшивает transform_config.xml (GrayScale) + icon_background.png, icon_mask.png и icon_border.png. Xiaomi/POCO/Redmi сами перекрасят даже сторонние иконки без PNG — работает даже без загрузки икон-пака.'
+                  : mtzGlobalMode === 'layers'
+                    ? 'Добавляет фон с Glow, маску формы и рамку: все приложения получают единую форму и свечение, но сохраняют родные цвета значков.'
+                    : 'В MTZ попадают только загруженные вами PNG-иконки без глобальных правил для системы.'}
+              </div>
+            </div>
+
+            <div className="color-box">
+              <div className="color-top">
+                <span>Автор и название в description.xml</span>
+              </div>
+              <div className="glow-sliders" style={{ marginTop: 0 }}>
+                <div className="glow-slider-row">
+                  <label className="glow-slider-head" htmlFor="mtzThemeTitleInput">
+                    <span>Название темы</span>
+                  </label>
+                  <input
+                    id="mtzThemeTitleInput"
+                    type="text"
+                    value={mtzExport.themeTitle || ''}
+                    onChange={(e) =>
+                      onUpdateUiPrefs({
+                        mtzExport: {
+                          ...mtzExport,
+                          themeTitle: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="Recolored Icons"
+                  />
+                </div>
+
+                <div className="glow-slider-row">
+                  <label className="glow-slider-head" htmlFor="mtzThemeAuthorInput">
+                    <span>Автор темы</span>
+                  </label>
+                  <input
+                    id="mtzThemeAuthorInput"
+                    type="text"
+                    value={mtzExport.themeAuthor || ''}
+                    onChange={(e) =>
+                      onUpdateUiPrefs({
+                        mtzExport: {
+                          ...mtzExport,
+                          themeAuthor: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="Ваш ник или имя"
+                  />
+                </div>
+
+                <div className="glow-slider-row">
+                  <label className="glow-slider-head" htmlFor="mtzThemeDesignerInput">
+                    <span>Дизайнер</span>
+                  </label>
+                  <input
+                    id="mtzThemeDesignerInput"
+                    type="text"
+                    value={mtzExport.themeDesigner || ''}
+                    onChange={(e) =>
+                      onUpdateUiPrefs({
+                        mtzExport: {
+                          ...mtzExport,
+                          themeDesigner: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="Если пусто — подставится автор"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="color-box">
+              <div className="color-top">
+                <span>Обои сразу в тему MTZ</span>
+              </div>
+              <div className="glow-quick-pos" role="group" aria-label="Куда встроить обои в MTZ" style={{ marginBottom: 8 }}>
+                {WP_TARGET_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`ui-pill${mtzWpTarget === opt.id ? ' active' : ''}`}
+                    onClick={() =>
+                      onUpdateUiPrefs({
+                        mtzExport: {
+                          ...mtzExport,
+                          wallpaperTarget: opt.id,
+                        },
+                      })
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {effectiveMtzWpUrl && mtzWpTarget !== 'none' && (
+                <div className="wp-preview-wrap" style={{ height: 96, marginBottom: 10 }}>
+                  <img
+                    src={effectiveMtzWpUrl}
+                    alt="Обои для MTZ"
+                    className="wp-preview-img"
+                  />
+                  <div className="wp-preview-meta">
+                    <span className="wp-preview-name">{effectiveMtzWpLabel}</span>
+                  </div>
+                </div>
+              )}
+
+              {!effectiveMtzWpUrl && mtzWpTarget !== 'none' && (
+                <div className="settings-path-box" style={{ marginBottom: 10 }}>
+                  Обои ещё не выбраны. Нажмите «Выбрать фото для MTZ» ниже — оно встроится прямо внутрь .mtz.
+                </div>
+              )}
+
+              <div className="btn-row">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (mtzWallpaperInputRef.current) {
+                      mtzWallpaperInputRef.current.value = '';
+                      mtzWallpaperInputRef.current.click();
+                    }
+                  }}
+                >
+                  {mtzWallpaperUrl ? 'Заменить фото для MTZ' : 'Выбрать фото для MTZ'}
+                </button>
+                <input
+                  ref={mtzWallpaperInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) onUploadMtzWallpaper(file);
+                  }}
+                />
+                {mtzWallpaperUrl && (
+                  <button type="button" onClick={onClearMtzWallpaper}>
+                    {wallpaperUrl ? 'Взять из фона' : 'Убрать'}
+                  </button>
+                )}
+              </div>
+
+              <div className="sub" style={{ marginTop: 6 }}>
+                {mtzWpTarget === 'none'
+                  ? 'Сейчас в MTZ попадают только иконки. Выберите «Везде», «Раб. стол» или нажмите «Выбрать фото для MTZ».'
+                  : 'Внутрь .mtz записываются wallpaper/default_wallpaper.jpg и/или default_lock_wallpaper.jpg (конвертация в JPEG автоматическая).'}
+              </div>
+            </div>
+
+            <div className="btn-row" style={{ marginTop: 12 }}>
+              <button
+                type="button"
+                className="primary"
+                style={{ flex: 1, justifyContent: 'center' }}
+                onClick={onExportMtzNow}
+                disabled={!canExportMtz}
+              >
+                {hasIcons
+                  ? `Сохранить MTZ (${iconCount} иконок)`
+                  : mtzGlobalMode !== 'off'
+                    ? 'Сохранить MTZ (автоперекрас всех иконок)'
+                    : 'Сначала загрузите иконки или включите автоперекрас'}
+              </button>
+            </div>
+
+            {statusText && <div className="status">{statusText}</div>}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (section === 'honor') {
+    return (
+      <section className="settings-shell" aria-label="Настройки темы Honor">
+        <div className="settings-grid settings-grid-single">
+          <div className="card">
+            <div className="card-title-row">
+              <div className="card-title" style={{ marginBottom: 0 }}>
+                Тема Honor (MagicOS .hnt / .hwt)
+              </div>
+              <button type="button" onClick={onCopyMtzToHonor}>
+                Скопировать из MTZ
+              </button>
+            </div>
+
+            {renderFolderBlock('Папка назначения')}
+
+            <div className="color-box">
+              <div className="color-top">
+                <span>Формат файла</span>
+              </div>
+              <div className="glow-quick-pos" role="group" aria-label="Формат темы Honor" style={{ marginBottom: 4 }}>
+                {(
+                  [
+                    { id: 'hnt', label: '.hnt (MagicOS)' },
+                    { id: 'hwt', label: '.hwt (старые Honor / EMUI)' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`ui-pill${honorFormat === opt.id ? ' active' : ''}`}
+                    onClick={() => {
+                      const base = (honorExport.fileName || 'recolored_theme')
+                        .replace(/\.(hnt|hwt|mtz)$/i, '');
+                      onUpdateUiPrefs({
+                        honorExport: {
+                          ...honorExport,
+                          format: opt.id,
+                          fileName: `${base || 'recolored_theme'}.${opt.id}`,
+                        },
+                      });
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="color-box">
+              <div className="color-top">
+                <label htmlFor="honorFileNameInput">Имя файла темы Honor</label>
+              </div>
+              <input
+                id="honorFileNameInput"
+                type="text"
+                value={honorExport.fileName}
+                onChange={(e) =>
+                  onUpdateUiPrefs({
+                    honorExport: {
+                      ...honorExport,
+                      fileName: e.target.value,
+                    },
+                  })
+                }
+                onBlur={handleHonorFileNameBlur}
+                placeholder={`recolored_theme.${honorFormat}`}
+              />
+            </div>
+
+            <div className="color-box">
+              <div className="color-top" style={{ marginBottom: 0 }}>
+                <span>Если файл уже есть в папке</span>
+                <button
+                  type="button"
+                  className={`ui-pill${honorExport.overwrite ? ' active' : ''}`}
+                  onClick={() =>
+                    onUpdateUiPrefs({
+                      honorExport: {
+                        ...honorExport,
+                        overwrite: !honorExport.overwrite,
+                      },
+                    })
+                  }
+                >
+                  {honorExport.overwrite ? 'Перезаписывать' : 'Создавать новый'}
+                </button>
+              </div>
+              <div className="sub" style={{ marginTop: 6 }}>
+                {honorExport.overwrite
+                  ? `Старый .${honorFormat} с таким именем будет заменён новым.`
+                  : 'Будет сохранён новый файл с номером в имени.'}
+              </div>
+            </div>
+
+            <div className="color-box">
+              <div className="color-top" style={{ marginBottom: 0 }}>
+                <span>Слои оформления для сторонних иконок</span>
+                <button
+                  type="button"
+                  className={`ui-pill${honorTemplateLayers ? ' active' : ''}`}
+                  onClick={() =>
+                    onUpdateUiPrefs({
+                      honorExport: {
+                        ...honorExport,
+                        includeTemplateLayers: !honorTemplateLayers,
+                      },
+                    })
+                  }
+                >
+                  {honorTemplateLayers ? 'Вкл' : 'Выкл'}
+                </button>
+              </div>
+              <div className="sub" style={{ marginTop: 6 }}>
+                {honorTemplateLayers
+                  ? 'Вшивает icon_background_01.png (ваш фон с Glow), чёрную маску icon_mask.png и icon_border.png — все сторонние приложения получают единую форму, фон и рамку (цвета самих значков в Honor не перекрашиваются без PNG).'
+                  : 'В тему попадут только загруженные вами перекрашенные PNG-иконки.'}
+              </div>
+            </div>
+
+            <div className="color-box">
+              <div className="color-top">
+                <span>Автор и название в description.xml</span>
+              </div>
+              <div className="glow-sliders" style={{ marginTop: 0 }}>
+                <div className="glow-slider-row">
+                  <label className="glow-slider-head" htmlFor="honorThemeTitleInput">
+                    <span>Название темы</span>
+                  </label>
+                  <input
+                    id="honorThemeTitleInput"
+                    type="text"
+                    value={honorExport.themeTitle || ''}
+                    onChange={(e) =>
+                      onUpdateUiPrefs({
+                        honorExport: {
+                          ...honorExport,
+                          themeTitle: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="Recolored Icons"
+                  />
+                </div>
+
+                <div className="glow-slider-row">
+                  <label className="glow-slider-head" htmlFor="honorThemeAuthorInput">
+                    <span>Автор темы</span>
+                  </label>
+                  <input
+                    id="honorThemeAuthorInput"
+                    type="text"
+                    value={honorExport.themeAuthor || ''}
+                    onChange={(e) =>
+                      onUpdateUiPrefs({
+                        honorExport: {
+                          ...honorExport,
+                          themeAuthor: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="Ваш ник или имя"
+                  />
+                </div>
+
+                <div className="glow-slider-row">
+                  <label className="glow-slider-head" htmlFor="honorThemeDesignerInput">
+                    <span>Дизайнер</span>
+                  </label>
+                  <input
+                    id="honorThemeDesignerInput"
+                    type="text"
+                    value={honorExport.themeDesigner || ''}
+                    onChange={(e) =>
+                      onUpdateUiPrefs({
+                        honorExport: {
+                          ...honorExport,
+                          themeDesigner: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="Если пусто — подставится автор"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="color-box">
+              <div className="color-top">
+                <span>Обои сразу в тему Honor</span>
+              </div>
+              <div className="glow-quick-pos" role="group" aria-label="Куда встроить обои в тему Honor" style={{ marginBottom: 8 }}>
+                {WP_TARGET_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`ui-pill${honorWpTarget === opt.id ? ' active' : ''}`}
+                    onClick={() =>
+                      onUpdateUiPrefs({
+                        honorExport: {
+                          ...honorExport,
+                          wallpaperTarget: opt.id,
+                        },
+                      })
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {effectiveHonorWpUrl && honorWpTarget !== 'none' && (
+                <div className="wp-preview-wrap" style={{ height: 96, marginBottom: 10 }}>
+                  <img
+                    src={effectiveHonorWpUrl}
+                    alt="Обои для Honor"
+                    className="wp-preview-img"
+                  />
+                  <div className="wp-preview-meta">
+                    <span className="wp-preview-name">{effectiveHonorWpLabel}</span>
+                  </div>
+                </div>
+              )}
+
+              {!effectiveHonorWpUrl && honorWpTarget !== 'none' && (
+                <div className="settings-path-box" style={{ marginBottom: 10 }}>
+                  Обои ещё не выбраны. Нажмите «Выбрать фото для Honor» ниже — оно встроится прямо внутрь .{honorFormat}.
+                </div>
+              )}
+
+              <div className="btn-row">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (honorWallpaperInputRef.current) {
+                      honorWallpaperInputRef.current.value = '';
+                      honorWallpaperInputRef.current.click();
+                    }
+                  }}
+                >
+                  {honorWallpaperUrl ? 'Заменить фото для Honor' : 'Выбрать фото для Honor'}
+                </button>
+                <input
+                  ref={honorWallpaperInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) onUploadHonorWallpaper(file);
+                  }}
+                />
+                {honorWallpaperUrl && (
+                  <button type="button" onClick={onClearHonorWallpaper}>
+                    {wallpaperUrl ? 'Взять из фона' : 'Убрать'}
+                  </button>
+                )}
+              </div>
+
+              <div className="sub" style={{ marginTop: 6 }}>
+                {honorWpTarget === 'none'
+                  ? `Сейчас в .${honorFormat} попадают только иконки и слои. Выберите «Везде», «Раб. стол» или нажмите «Выбрать фото для Honor».`
+                  : 'Внутрь темы записываются wallpaper/home_wallpaper_0.jpg и/или unlock/unlock_wallpaper_0.jpg (конвертация в JPEG автоматическая).'}
+              </div>
+            </div>
+
+            <div className="btn-row" style={{ marginTop: 12 }}>
+              <button
+                type="button"
+                className="primary"
+                style={{ flex: 1, justifyContent: 'center' }}
+                onClick={onExportHonorNow}
+                disabled={!canExportHonor}
+              >
+                {hasIcons
+                  ? `Сохранить Honor (.${honorFormat}, ${iconCount} иконок)`
+                  : honorTemplateLayers
+                    ? `Сохранить Honor (.${honorFormat}, фон + маска + рамка)`
+                    : 'Сначала загрузите иконки или включите слои'}
+              </button>
+            </div>
+
+            {statusText && <div className="status">{statusText}</div>}
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="settings-shell" aria-label="Настройки приложения">
@@ -331,321 +991,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
           </div>
 
-          <div className="card-title" style={{ marginTop: 18 }}>
-            Тема MTZ (Xiaomi / POCO / Redmi)
-          </div>
-
-          <div className="color-box">
-            <div className="color-top">
-              <span>Папка назначения</span>
-            </div>
-            <div className="settings-path-box">
-              {hasSelectedFolder
-                ? mtzExport.folderName
-                : nativeAndroid
-                  ? 'Не выбрана (открывается системный выбор куда сохранить)'
-                  : 'Не выбрана (стандартное скачивание браузера)'}
-            </div>
-            <div className="btn-row" style={{ marginTop: 10 }}>
-              <button
-                type="button"
-                className="primary"
-                onClick={onPickMtzFolder}
-                disabled={!folderSelectionSupported}
-              >
-                {hasSelectedFolder ? 'Изменить папку для MTZ' : 'Выбрать папку для MTZ'}
-              </button>
-              {hasSelectedFolder && (
-                <button type="button" onClick={onClearMtzFolder}>
-                  Сбросить папку
-                </button>
-              )}
-            </div>
-            {!folderSelectionSupported && (
-              <div className="sub" style={{ marginTop: 8 }}>
-                Прямое сохранение в выбранную папку поддерживается в Android APK и в
-                настольных браузерах Chrome / Edge.
-              </div>
-            )}
-          </div>
-
-          <div className="color-box">
-            <div className="color-top">
-              <label htmlFor="mtzFileNameInput">Имя MTZ-файла</label>
-            </div>
-            <input
-              id="mtzFileNameInput"
-              type="text"
-              value={mtzExport.fileName}
-              onChange={(e) => handleFileNameChange(e.target.value)}
-              onBlur={handleFileNameBlur}
-              placeholder="recolored_theme.mtz"
-            />
-          </div>
-
-          <div className="color-box">
-            <div className="color-top" style={{ marginBottom: 0 }}>
-              <span>Если файл уже есть в папке</span>
-              <button
-                type="button"
-                className={`ui-pill${mtzExport.overwrite ? ' active' : ''}`}
-                onClick={() =>
-                  onUpdateUiPrefs({
-                    mtzExport: {
-                      ...mtzExport,
-                      overwrite: !mtzExport.overwrite,
-                    },
-                  })
-                }
-              >
-                {mtzExport.overwrite ? 'Перезаписывать' : 'Создавать новый'}
-              </button>
-            </div>
-            <div className="sub" style={{ marginTop: 6 }}>
-              {mtzExport.overwrite
-                ? 'Старый MTZ с таким именем будет заменён новым.'
-                : 'Будет сохранён новый файл с номером в имени, чтобы не затирать старую тему.'}
-            </div>
-          </div>
-
-          <div className="color-box">
-            <div className="color-top" style={{ marginBottom: 0 }}>
-              <span>Авто-определение фона/символа</span>
-              <button
-                type="button"
-                className={`ui-pill${mtzExport.autoDetectPolarity !== false ? ' active' : ''}`}
-                onClick={() =>
-                  onUpdateUiPrefs({
-                    mtzExport: {
-                      ...mtzExport,
-                      autoDetectPolarity: mtzExport.autoDetectPolarity === false,
-                    },
-                  })
-                }
-              >
-                {mtzExport.autoDetectPolarity !== false ? 'Вкл' : 'Выкл'}
-              </button>
-            </div>
-            <div className="sub" style={{ marginTop: 6 }}>
-              {mtzExport.autoDetectPolarity !== false
-                ? 'Автоматически определяет фон и знак по краевым пикселям каждой иконки при сборке MTZ для защиты от инверсии.'
-                : 'Использовать общий ручной режим полярности без индивидуальной адаптации иконок.'}
-            </div>
-          </div>
-
-          <div className="color-box">
-            <div className="color-top">
-              <span>Автоперекрас всех иконок системы</span>
-            </div>
-            <div
-              className="glow-quick-pos"
-              role="group"
-              aria-label="Режим автоперекраса всех иконок в MTZ"
-              style={{ marginBottom: 6 }}
-            >
-              {(
-                [
-                  { id: 'off', label: 'Выкл' },
-                  { id: 'layers', label: 'Фон + рамка' },
-                  { id: 'full', label: 'Полный' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`ui-pill${mtzGlobalMode === opt.id ? ' active' : ''}`}
-                  onClick={() =>
-                    onUpdateUiPrefs({
-                      mtzExport: {
-                        ...mtzExport,
-                        globalAutoTheme: opt.id,
-                      },
-                    })
-                  }
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            <div className="sub" style={{ marginTop: 6 }}>
-              {mtzGlobalMode === 'full'
-                ? 'Вшивает transform_config.xml (GrayScale) + icon_background.png, icon_mask.png и icon_border.png. Xiaomi/POCO/Redmi сами перекрасят даже сторонние иконки без PNG — работает даже без загрузки икон-пака.'
-                : mtzGlobalMode === 'layers'
-                  ? 'Добавляет фон с Glow, маску формы и рамку: все приложения получают единую форму и свечение, но сохраняют родные цвета значков.'
-                  : 'В MTZ попадают только загруженные вами PNG-иконки без глобальных правил для системы.'}
-            </div>
-          </div>
-
-          <div className="color-box">
-            <div className="color-top">
-              <span>Автор и название в description.xml</span>
-            </div>
-            <div className="glow-sliders" style={{ marginTop: 0 }}>
-              <div className="glow-slider-row">
-                <label className="glow-slider-head" htmlFor="mtzThemeTitleInput">
-                  <span>Название темы</span>
-                </label>
-                <input
-                  id="mtzThemeTitleInput"
-                  type="text"
-                  value={mtzExport.themeTitle || ''}
-                  onChange={(e) =>
-                    onUpdateUiPrefs({
-                      mtzExport: {
-                        ...mtzExport,
-                        themeTitle: e.target.value,
-                      },
-                    })
-                  }
-                  placeholder="Recolored Icons"
-                />
-              </div>
-
-              <div className="glow-slider-row">
-                <label className="glow-slider-head" htmlFor="mtzThemeAuthorInput">
-                  <span>Автор темы</span>
-                </label>
-                <input
-                  id="mtzThemeAuthorInput"
-                  type="text"
-                  value={mtzExport.themeAuthor || ''}
-                  onChange={(e) =>
-                    onUpdateUiPrefs({
-                      mtzExport: {
-                        ...mtzExport,
-                        themeAuthor: e.target.value,
-                      },
-                    })
-                  }
-                  placeholder="Ваш ник или имя"
-                />
-              </div>
-
-              <div className="glow-slider-row">
-                <label className="glow-slider-head" htmlFor="mtzThemeDesignerInput">
-                  <span>Дизайнер</span>
-                </label>
-                <input
-                  id="mtzThemeDesignerInput"
-                  type="text"
-                  value={mtzExport.themeDesigner || ''}
-                  onChange={(e) =>
-                    onUpdateUiPrefs({
-                      mtzExport: {
-                        ...mtzExport,
-                        themeDesigner: e.target.value,
-                      },
-                    })
-                  }
-                  placeholder="Если пусто — подставится автор"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="color-box">
-            <div className="color-top">
-              <span>Обои сразу в тему MTZ</span>
-            </div>
-            <div className="glow-quick-pos" role="group" aria-label="Куда встроить обои в MTZ" style={{ marginBottom: 8 }}>
-              {(
-                [
-                  { id: 'none', label: 'Нет' },
-                  { id: 'both', label: 'Везде' },
-                  { id: 'home', label: 'Раб. стол' },
-                  { id: 'lock', label: 'Блокировка' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className={`ui-pill${mtzWpTarget === opt.id ? ' active' : ''}`}
-                  onClick={() =>
-                    onUpdateUiPrefs({
-                      mtzExport: {
-                        ...mtzExport,
-                        wallpaperTarget: opt.id,
-                      },
-                    })
-                  }
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            {effectiveMtzWpUrl && mtzWpTarget !== 'none' && (
-              <div className="wp-preview-wrap" style={{ height: 88, marginBottom: 10 }}>
-                <img
-                  src={effectiveMtzWpUrl}
-                  alt="Обои для MTZ"
-                  className="wp-preview-img"
-                />
-                <div className="wp-preview-meta">
-                  <span className="wp-preview-name">{effectiveMtzWpLabel}</span>
-                </div>
-              </div>
-            )}
-
-            {!effectiveMtzWpUrl && mtzWpTarget !== 'none' && (
-              <div className="settings-path-box" style={{ marginBottom: 10 }}>
-                Обои ещё не выбраны. Нажмите «Выбрать фото для MTZ» ниже — оно встроится прямо внутрь .mtz.
-              </div>
-            )}
-
-            <div className="btn-row">
-              <button
-                type="button"
-                onClick={() => {
-                  if (mtzWallpaperInputRef.current) {
-                    mtzWallpaperInputRef.current.value = '';
-                    mtzWallpaperInputRef.current.click();
-                  }
-                }}
-              >
-                {mtzWallpaperUrl ? 'Заменить фото для MTZ' : 'Выбрать фото для MTZ'}
-              </button>
-              <input
-                ref={mtzWallpaperInputRef}
-                type="file"
-                accept="image/*"
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) onUploadMtzWallpaper(file);
-                }}
-              />
-              {mtzWallpaperUrl && (
-                <button type="button" onClick={onClearMtzWallpaper}>
-                  {wallpaperUrl ? 'Взять из фона' : 'Убрать'}
-                </button>
-              )}
-            </div>
-
-            <div className="sub" style={{ marginTop: 6 }}>
-              {mtzWpTarget === 'none'
-                ? 'Сейчас в MTZ попадают только иконки. Выберите «Везде», «Раб. стол» или нажмите «Выбрать фото для MTZ».'
-                : 'Внутрь .mtz записываются wallpaper/default_wallpaper.jpg и/или default_lock_wallpaper.jpg (конвертация в JPEG автоматическая).'}
-            </div>
-          </div>
-
-          <div className="btn-row" style={{ marginTop: 12 }}>
-            <button
-              type="button"
-              className="primary"
-              style={{ flex: 1, justifyContent: 'center' }}
-              onClick={onExportMtzNow}
-              disabled={!canExportMtz}
-            >
-              {hasIcons
-                ? `Сохранить MTZ (${iconCount} иконок)`
-                : mtzGlobalMode !== 'off'
-                  ? 'Сохранить MTZ (автоперекрас всех иконок)'
-                  : 'Сначала загрузите иконки или включите автоперекрас'}
-            </button>
-          </div>
-
-          <div className="color-box" style={{ marginTop: 14 }}>
+          <div className="color-box" style={{ marginBottom: 0 }}>
             <div className="color-top" style={{ marginBottom: 0 }}>
               <span>Перенос настроек (mtztohwt)</span>
               <button type="button" onClick={onOpenPresetTransfer}>

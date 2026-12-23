@@ -19,7 +19,7 @@ export type GlowPosition =
   | 'rim';
 export type GlowBlendMode = 'normal' | 'screen' | 'add';
 
-export type AppTab = 'studio' | 'settings';
+export type AppTab = 'studio' | 'mtz' | 'honor' | 'settings';
 export type ThemeMode = 'dark' | 'light' | 'system';
 export type NightThemePresetId =
   | 'midnight'
@@ -52,6 +52,7 @@ export interface WallpaperPrefs {
 
 export type MtzWallpaperTarget = 'none' | 'both' | 'home' | 'lock';
 export type MtzGlobalThemeMode = 'off' | 'layers' | 'full';
+export type HonorThemeFormat = 'hnt' | 'hwt';
 
 export interface MtzExportPrefs {
   folderName: string;
@@ -60,6 +61,19 @@ export interface MtzExportPrefs {
   overwrite: boolean;
   autoDetectPolarity?: boolean; // Авто-определение фона/символа (защита от инверсии)
   globalAutoTheme?: MtzGlobalThemeMode; // Автоперекрас всех системных иконок в MTZ (transform_config.xml + слои)
+  honorFormat?: HonorThemeFormat; // legacy fallback
+  honorTemplateLayers?: boolean; // legacy fallback
+  themeTitle?: string;
+  themeAuthor?: string;
+  themeDesigner?: string;
+  wallpaperTarget?: MtzWallpaperTarget;
+}
+
+export interface HonorExportPrefs {
+  format: HonorThemeFormat;
+  fileName: string;
+  overwrite: boolean;
+  includeTemplateLayers: boolean;
   themeTitle?: string;
   themeAuthor?: string;
   themeDesigner?: string;
@@ -74,6 +88,7 @@ export interface UiPrefs {
   shape: IconShape;
   themeVariants: ThemeVariantPrefs;
   mtzExport: MtzExportPrefs;
+  honorExport: HonorExportPrefs;
   wallpaper: WallpaperPrefs;
 }
 
