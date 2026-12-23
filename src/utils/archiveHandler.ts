@@ -203,7 +203,11 @@ export async function extractImagesFromFileList(
       const header = new Uint8Array(buf.slice(0, 8));
       const looksLikeArchive =
         !galleryOnly &&
-        (lower.endsWith('.zip') || lower.endsWith('.mtz') || isZipOrMtzSignature(header));
+        (lower.endsWith('.zip') ||
+          lower.endsWith('.mtz') ||
+          lower.endsWith('.hwt') ||
+          lower.endsWith('.hnt') ||
+          isZipOrMtzSignature(header));
 
       if (looksLikeArchive) {
         let zip: JSZip | null = null;
@@ -229,7 +233,7 @@ export async function extractImagesFromFileList(
             if (!outerImgs.length) outerImgs = await collectImagesFromZip(zip, true, 'broad');
             if (!outerImgs.length) outerImgs = await collectImagesFromZip(zip, true, 'aggressive');
             if (outerImgs.length > 0) {
-              if (lower.endsWith('.mtz')) {
+              if (lower.endsWith('.mtz') || lower.endsWith('.hwt') || lower.endsWith('.hnt')) {
                 mtzTemplateZip = zip;
                 mtzInnerIconsZip = null;
                 mtzIconsEntryPath = 'icons';
@@ -536,7 +540,7 @@ function upsertXmlTag(xml: string, tag: string, value: string): string {
   if (selfClosingRe.test(xml)) {
     return xml.replace(selfClosingRe, `<${tag}>${escaped}</${tag}>`);
   }
-  const closeRe = /(<\/(?:MIUI-Theme|theme)>)/i;
+  const closeRe = /(<\/(?:MIUI-Theme|HnTheme|HwTheme|theme)>)/i;
   if (closeRe.test(xml)) {
     return xml.replace(closeRe, `  <${tag}>${escaped}</${tag}>\n$1`);
   }
@@ -545,10 +549,10 @@ function upsertXmlTag(xml: string, tag: string, value: string): string {
 
 async function convertBlobToJpegBytes(
   blob: Blob,
-  maxDim = 2400,
-  quality = 0.92
+  maxDim = 1920,
+  quality = 0.84
 ): Promise<Uint8Array> {
-  if (blob.type === 'image/jpeg') {
+  if (blob.type === 'image/jpeg' && blob.size > 0 && blob.size <= 750_000) {
     const ab = await blob.arrayBuffer();
     if (ab.byteLength > 0) return new Uint8Array(ab);
   }
@@ -806,6 +810,186 @@ export interface HonorBuildOptions {
   includeTemplateLayers?: boolean;
   paletteSpec?: PaletteSpec;
   iconShape?: IconShape;
+  templateZip?: JSZip | null;
+  templateInnerIconsZip?: JSZip | null;
+  templateIconsEntryPath?: string | null;
+}
+
+export async function loadHonorTemplateArchive(file: File): Promise<{
+  zip: JSZip;
+  innerIconsZip: JSZip | null;
+  iconsEntryPath: string | null;
+  fileCount: number;
+}> {
+  const buf = await file.arrayBuffer();
+  const zip = await JSZip.loadAsync(buf);
+  const fileCount = Object.values(zip.files).filter((f) => !f.dir).length;
+  let innerIconsZip: JSZip | null = null;
+  let iconsEntryPath: string | null = null;
+
+  for (const [key, entryObj] of Object.entries(zip.files)) {
+    if (entryObj.dir) continue;
+    const norm = normalizeZipPath(key);
+    if (/^icons(\.zip)?$/i.test(norm)) {
+      try {
+        const innerBuf = await entryObj.async('arraybuffer');
+        innerIconsZip = await JSZip.loadAsync(innerBuf);
+        iconsEntryPath = key;
+      } catch {
+        innerIconsZip = null;
+        iconsEntryPath = key;
+      }
+      break;
+    }
+  }
+
+  return { zip, innerIconsZip, iconsEntryPath, fileCount };
+}
+
+async function canvasToJpegBytes(canvas: HTMLCanvasElement, quality = 0.84): Promise<Uint8Array> {
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Не удалось создать JPEG превью Honor'))),
+      'image/jpeg',
+      quality
+    );
+  });
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+async function generateHonorPreviewJpegs(
+  wallpaperBlob: Blob | null,
+  spec: PaletteSpec | undefined,
+  items: IconItem[],
+  layers: GlobalMtzLayers | null
+): Promise<{
+  coverBytes: Uint8Array;
+  iconsPreviewBytes: Uint8Array;
+  unlockPreviewBytes: Uint8Array;
+}> {
+  const w = 540;
+  const h = 960;
+
+  let wpImg: HTMLImageElement | null = null;
+  let wpUrl: string | null = null;
+  if (wallpaperBlob) {
+    try {
+      wpUrl = URL.createObjectURL(wallpaperBlob);
+      wpImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('preview load failed'));
+        el.src = wpUrl!;
+      });
+    } catch {
+      wpImg = null;
+    }
+  }
+
+  const drawBackdrop = (ctx: CanvasRenderingContext2D) => {
+    if (wpImg && wpImg.naturalWidth > 0 && wpImg.naturalHeight > 0) {
+      const scale = Math.max(w / wpImg.naturalWidth, h / wpImg.naturalHeight);
+      const dw = wpImg.naturalWidth * scale;
+      const dh = wpImg.naturalHeight * scale;
+      ctx.drawImage(wpImg, (w - dw) / 2, (h - dh) / 2, dw, dh);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.14)';
+      ctx.fillRect(0, 0, w, h);
+    } else if (spec) {
+      const [br, bg, bb] = spec.dstBg;
+      const [gr, gg, gb] = spec.glow.color;
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, `rgb(${br}, ${bg}, ${bb})`);
+      g.addColorStop(1, `rgb(${Math.round(br * 0.6 + gr * 0.4)}, ${Math.round(bg * 0.6 + gg * 0.4)}, ${Math.round(bb * 0.6 + gb * 0.4)})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+    } else {
+      ctx.fillStyle = '#0d1424';
+      ctx.fillRect(0, 0, w, h);
+    }
+  };
+
+  try {
+    // 1. Unlock preview
+    const unlockCanvas = document.createElement('canvas');
+    unlockCanvas.width = w;
+    unlockCanvas.height = h;
+    const uCtx = unlockCanvas.getContext('2d')!;
+    drawBackdrop(uCtx);
+    uCtx.fillStyle = 'rgba(255,255,255,0.92)';
+    uCtx.textAlign = 'center';
+    uCtx.font = '600 92px system-ui, sans-serif';
+    uCtx.fillText('12:30', w / 2, 230);
+    const unlockPreviewBytes = await canvasToJpegBytes(unlockCanvas, 0.82);
+
+    // 2. Icons preview (with real recolored icons or generated background tile)
+    const iconsCanvas = document.createElement('canvas');
+    iconsCanvas.width = w;
+    iconsCanvas.height = h;
+    const iCtx = iconsCanvas.getContext('2d')!;
+    drawBackdrop(iCtx);
+    const cols = 4;
+    const cell = 104;
+    const gap = 22;
+    const startX = (w - (cols * cell + (cols - 1) * gap)) / 2;
+    const startY = 260;
+
+    let sampleTileImg: HTMLImageElement | null = null;
+    let sampleTileUrl: string | null = null;
+    if (items.length === 0 && layers) {
+      try {
+        const bgBlob = new Blob([layers.backgroundBytes as unknown as BlobPart], {
+          type: 'image/png',
+        });
+        sampleTileUrl = URL.createObjectURL(bgBlob);
+        sampleTileImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('tile load failed'));
+          el.src = sampleTileUrl!;
+        });
+      } catch {
+        sampleTileImg = null;
+      }
+    }
+
+    const totalTiles = items.length > 0 ? Math.min(16, items.length) : 12;
+    const iconScratch = document.createElement('canvas');
+    const iconScratchCtx = iconScratch.getContext('2d');
+    for (let idx = 0; idx < totalTiles; idx++) {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const x = startX + col * (cell + gap);
+      const y = startY + row * (cell + gap);
+      if (items.length > 0) {
+        const item = items[idx];
+        if (item.dstImageData && iconScratchCtx) {
+          if (
+            iconScratch.width !== item.dstImageData.width ||
+            iconScratch.height !== item.dstImageData.height
+          ) {
+            iconScratch.width = item.dstImageData.width;
+            iconScratch.height = item.dstImageData.height;
+          }
+          iconScratchCtx.putImageData(item.dstImageData, 0, 0);
+          iCtx.drawImage(iconScratch, x, y, cell, cell);
+        } else {
+          iCtx.drawImage(item.recoloredCanvas || item.canvas, x, y, cell, cell);
+        }
+      } else if (sampleTileImg) {
+        iCtx.drawImage(sampleTileImg, x, y, cell, cell);
+      }
+    }
+    if (sampleTileUrl) URL.revokeObjectURL(sampleTileUrl);
+
+    const iconsPreviewBytes = await canvasToJpegBytes(iconsCanvas, 0.84);
+    return {
+      coverBytes: iconsPreviewBytes,
+      iconsPreviewBytes,
+      unlockPreviewBytes,
+    };
+  } finally {
+    if (wpUrl) URL.revokeObjectURL(wpUrl);
+  }
 }
 
 export async function buildHonorThemeArchive(
@@ -813,10 +997,9 @@ export async function buildHonorThemeArchive(
   options?: HonorBuildOptions
 ): Promise<Blob> {
   const format: HonorThemeFormat = options?.format === 'hwt' ? 'hwt' : 'hnt';
-  const rootTag = format === 'hnt' ? 'HnTheme' : 'HwTheme';
 
-  const titleTrim = (options?.themeTitle || '').trim() || 'Recolored Icons';
-  const authorTrim = (options?.themeAuthor || '').trim() || 'Icon Palette Studio';
+  const titleTrim = (options?.themeTitle || '').trim();
+  const authorTrim = (options?.themeAuthor || '').trim();
   const designerTrim = (options?.themeDesigner || '').trim() || authorTrim;
 
   const wpTarget: MtzWallpaperTarget = options?.wallpaperTarget ?? 'none';
@@ -827,7 +1010,7 @@ export async function buildHonorThemeArchive(
 
   const wallpaperJpegBytes =
     options?.wallpaperBlob && (includeHomeWp || includeLockWp)
-      ? await convertBlobToJpegBytes(options.wallpaperBlob)
+      ? await convertBlobToJpegBytes(options.wallpaperBlob, 1920, 0.84)
       : null;
 
   const includeLayers = options?.includeTemplateLayers !== false;
@@ -841,8 +1024,10 @@ export async function buildHonorThemeArchive(
         )
       : null;
 
-  const innerZip = new JSZip();
-  const usedNames = new Set<string>();
+  const recoloredByPath = new Map<string, Uint8Array>();
+  const recoloredByBase = new Map<string, Uint8Array>();
+  const allRecolored: Array<{ base: string; data: Uint8Array }> = [];
+
   const reservedNames = new Set<string>(
     layers ? ['icon_background_01.png', 'icon_mask.png', 'icon_border.png'] : []
   );
@@ -852,25 +1037,127 @@ export async function buildHonorThemeArchive(
     const bytes = new Uint8Array(await exp.blob.arrayBuffer());
     const cleanBase = baseFileName(exp.fileName || item.name) || 'icon.png';
     if (reservedNames.has(cleanBase.toLowerCase())) continue;
-    const uniqueName = uniqueExportName(cleanBase, usedNames);
-    innerZip.file(uniqueName, bytes);
+    const cleanPath = normalizeZipPath(item.zipPath || cleanBase).toLowerCase();
+    recoloredByPath.set(cleanPath, bytes);
+    recoloredByBase.set(cleanBase.toLowerCase(), bytes);
+    allRecolored.push({ base: cleanBase, data: bytes });
   }
 
-  if (layers) {
-    // Official Honor / Huawei third-party icon adaptation layers
-    innerZip.file('icon_background_01.png', layers.backgroundBytes);
-    innerZip.file('icon_mask.png', layers.maskBytes);
-    innerZip.file('icon_border.png', layers.borderBytes);
-  }
+  const buildHonorInnerIconsZip = async (
+    existingInnerZip: JSZip | null
+  ): Promise<Uint8Array> => {
+    const innerZip = new JSZip();
+    const writtenLower = new Set<string>();
 
-  const innerBytes = await innerZip.generateAsync({
-    type: 'uint8array',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 },
-  });
+    if (existingInnerZip) {
+      for (const [origName, entryObj] of Object.entries(existingInnerZip.files)) {
+        if (entryObj.dir) continue;
+        const norm = normalizeZipPath(origName);
+        const lower = norm.toLowerCase();
+        const base = lower.split('/').pop() || lower;
+        if (reservedNames.has(base)) continue;
+
+        const replacement = recoloredByPath.get(lower) ?? recoloredByBase.get(base);
+        if (replacement) {
+          innerZip.file(origName, replacement);
+        } else {
+          innerZip.file(origName, await entryObj.async('uint8array'));
+        }
+        writtenLower.add(base);
+      }
+    }
+
+    const usedNames = new Set<string>(Array.from(writtenLower));
+    for (const { base, data } of allRecolored) {
+      const lowerBase = base.toLowerCase();
+      if (writtenLower.has(lowerBase)) continue;
+      const uniqueName = uniqueExportName(base, usedNames);
+      innerZip.file(uniqueName, data);
+      writtenLower.add(lowerBase);
+    }
+
+    if (layers) {
+      // Official Honor / Huawei third-party icon adaptation layers
+      innerZip.file('icon_background_01.png', layers.backgroundBytes);
+      innerZip.file('icon_mask.png', layers.maskBytes);
+      innerZip.file('icon_border.png', layers.borderBytes);
+    }
+
+    return innerZip.generateAsync({
+      type: 'uint8array',
+      compression: 'DEFLATE',
+      compressionOptions: { level: 6 },
+    });
+  };
 
   const outerZip = new JSZip();
-  outerZip.file('icons', innerBytes);
+  let wroteIconsEntry = false;
+  let hasDescription = false;
+  let hasPreview = false;
+  let hasUnlockThemeXml = false;
+  const templateZip = options?.templateZip ?? null;
+  const targetIconsEntry = options?.templateIconsEntryPath || 'icons';
+
+  if (templateZip && templateZip.files) {
+    for (const [entryName, entryObj] of Object.entries(templateZip.files)) {
+      if (entryObj.dir) continue;
+      const lower = normalizeZipPath(entryName).toLowerCase();
+
+      if (lower.startsWith('preview/')) hasPreview = true;
+      if (lower === 'unlock/theme.xml') hasUnlockThemeXml = true;
+
+      if (
+        includeHomeWp &&
+        /^wallpaper\/(?:home_)?wallpaper_\d+\.(jpg|jpeg|png|webp)$/.test(lower)
+      ) {
+        continue;
+      }
+      if (
+        includeLockWp &&
+        /^unlock\/unlock_wallpaper_\d+\.(jpg|jpeg|png|webp)$/.test(lower)
+      ) {
+        continue;
+      }
+
+      if (lower === 'description.xml') {
+        hasDescription = true;
+        let descXml = await entryObj.async('string');
+        if (titleTrim) {
+          descXml = upsertXmlTag(descXml, 'title', titleTrim);
+        }
+        if (authorTrim) {
+          descXml = upsertXmlTag(descXml, 'author', authorTrim);
+        }
+        if (designerTrim) {
+          descXml = upsertXmlTag(descXml, 'designer', designerTrim);
+        }
+        outerZip.file(entryName, descXml);
+        continue;
+      }
+
+      if (entryName === targetIconsEntry || /^icons(\.zip)?$/.test(lower)) {
+        let existingInner = options?.templateInnerIconsZip ?? null;
+        if (!existingInner) {
+          try {
+            const raw = await entryObj.async('arraybuffer');
+            existingInner = await JSZip.loadAsync(raw);
+          } catch {
+            existingInner = null;
+          }
+        }
+        const innerBytes = await buildHonorInnerIconsZip(existingInner);
+        outerZip.file(entryName, innerBytes);
+        wroteIconsEntry = true;
+      } else {
+        outerZip.file(entryName, await entryObj.async('uint8array'));
+      }
+    }
+  }
+
+  if (!wroteIconsEntry) {
+    const innerBytes = await buildHonorInnerIconsZip(null);
+    outerZip.file('icons', innerBytes);
+  }
 
   if (wallpaperJpegBytes) {
     if (includeHomeWp) {
@@ -881,22 +1168,67 @@ export async function buildHonorThemeArchive(
     }
   }
 
-  const descXml = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    `<${rootTag}>`,
-    `  <title>${escapeXml(titleTrim)}</title>`,
-    `  <designer>${escapeXml(designerTrim)}</designer>`,
-    `  <author>${escapeXml(authorTrim)}</author>`,
-    '  <screen>FHD</screen>',
-    '  <version>1.0.0</version>',
-    `  <briefInfo>${escapeXml('Created with Icon Palette Studio')}</briefInfo>`,
-    `</${rootTag}>`,
-  ].join('\n');
-  outerZip.file('description.xml', descXml);
+  if (!hasUnlockThemeXml) {
+    const unlockXml = [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<HwTheme>',
+      '  <item style="slide" />',
+      '  <item package="com.huawei.android.totemweather" />',
+      '</HwTheme>',
+    ].join('\n');
+    outerZip.file('unlock/theme.xml', unlockXml);
+  }
+
+  if (!hasPreview) {
+    const previews = await generateHonorPreviewJpegs(
+      options?.wallpaperBlob ?? null,
+      options?.paletteSpec,
+      items,
+      layers
+    );
+    outerZip.file('preview/cover.jpg', previews.coverBytes);
+    outerZip.file('preview/preview_icons_0.jpg', previews.iconsPreviewBytes);
+    outerZip.file('preview/preview_home_0.jpg', previews.iconsPreviewBytes);
+    outerZip.file('preview/preview_unlock_0.jpg', previews.unlockPreviewBytes);
+    outerZip.file('preview/preview_lock_0.jpg', previews.unlockPreviewBytes);
+  }
+
+  if (!hasDescription) {
+    const finalTitle = escapeXml(titleTrim || 'Recolored Icons');
+    const finalAuthor = escapeXml(authorTrim || 'Icon Palette Studio');
+    const finalDesigner = escapeXml(designerTrim || authorTrim || 'Icon Palette Studio');
+    const descXml =
+      format === 'hnt'
+        ? [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<HnTheme>',
+            `  <title>${finalTitle}</title>`,
+            `  <designer>${finalDesigner}</designer>`,
+            `  <author>${finalAuthor}</author>`,
+            '  <screen>FHD</screen>',
+            '  <version>1.0.0</version>',
+            `  <briefInfo>${escapeXml('Created with Icon Palette Studio')}</briefInfo>`,
+            '</HnTheme>',
+          ].join('\n')
+        : [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<HwTheme>',
+            `  <title>${finalTitle}</title>`,
+            `  <title-cn>${finalTitle}</title-cn>`,
+            `  <author>${finalAuthor}</author>`,
+            `  <designer>${finalDesigner}</designer>`,
+            '  <screen>FHD</screen>',
+            '  <version>1.0.0</version>',
+            '  <font>Default</font>',
+            '  <font-cn>默认</font-cn>',
+            `  <briefInfo>${escapeXml('Created with Icon Palette Studio')}</briefInfo>`,
+            '</HwTheme>',
+          ].join('\n');
+    outerZip.file('description.xml', descXml);
+  }
 
   return outerZip.generateAsync({
     type: 'blob',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 },
+    compression: 'STORE',
   });
 }

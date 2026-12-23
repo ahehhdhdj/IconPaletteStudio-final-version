@@ -39,6 +39,10 @@ interface SettingsPanelProps {
   honorWallpaperName: string;
   onUploadHonorWallpaper: (file: File) => void;
   onClearHonorWallpaper: () => void;
+  honorTemplateName: string;
+  honorTemplateCount: number;
+  onUploadHonorTemplate: (file: File) => void;
+  onClearHonorTemplate: () => void;
   onOpenWallpaperMatch: () => void;
   onOpenPresetTransfer: () => void;
   hasIcons: boolean;
@@ -94,6 +98,10 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   honorWallpaperName,
   onUploadHonorWallpaper,
   onClearHonorWallpaper,
+  honorTemplateName,
+  honorTemplateCount,
+  onUploadHonorTemplate,
+  onClearHonorTemplate,
   onOpenWallpaperMatch,
   onOpenPresetTransfer,
   hasIcons,
@@ -103,6 +111,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const wallpaperInputRef = useRef<HTMLInputElement>(null);
   const mtzWallpaperInputRef = useRef<HTMLInputElement>(null);
   const honorWallpaperInputRef = useRef<HTMLInputElement>(null);
+  const honorTemplateInputRef = useRef<HTMLInputElement>(null);
 
   const nativeAndroid = isNativeAndroid();
   const webDirSupported = supportsWebDirectorySavePicker();
@@ -589,6 +598,48 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
             </div>
 
             {renderFolderBlock('Папка назначения')}
+
+            <div className="color-box">
+              <div className="color-top">
+                <span>Базовый шаблон Honor (.hwt / .hnt)</span>
+              </div>
+              <div className="settings-path-box">
+                {honorTemplateName
+                  ? `${honorTemplateName} (файлов: ${honorTemplateCount})`
+                  : 'Не выбран — создаётся базовый архив с description.xml, icons, preview/ и unlock/theme.xml'}
+              </div>
+              <div className="btn-row" style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (honorTemplateInputRef.current) {
+                      honorTemplateInputRef.current.value = '';
+                      honorTemplateInputRef.current.click();
+                    }
+                  }}
+                >
+                  {honorTemplateName ? 'Заменить шаблон' : 'Загрузить шаблон (.hwt / .hnt)'}
+                </button>
+                <input
+                  ref={honorTemplateInputRef}
+                  type="file"
+                  accept=".hwt,.hnt,application/zip,application/octet-stream"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) onUploadHonorTemplate(file);
+                  }}
+                />
+                {honorTemplateName && (
+                  <button type="button" onClick={onClearHonorTemplate}>
+                    Убрать
+                  </button>
+                )}
+              </div>
+              <div className="sub" style={{ marginTop: 6 }}>
+                Загрузите готовую тему (например, jeans.hwt), чтобы сохранить все её системные модули (com.android.*, com.hihonor.*, framework-res, preview/, livepaper*.xml) и заменить только иконки, обои и автора.
+              </div>
+            </div>
 
             <div className="color-box">
               <div className="color-top">

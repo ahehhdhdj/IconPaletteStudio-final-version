@@ -28,6 +28,7 @@ import {
   buildMtzArchive,
   buildZipArchive,
   extractImagesFromFileList,
+  loadHonorTemplateArchive,
 } from './utils/archiveHandler';
 import {
   isNativeAndroid,
@@ -295,6 +296,12 @@ export function App() {
   const [honorWallpaperName, setHonorWallpaperName] = useState('');
   const honorWallpaperUrlRef = useRef<string | null>(null);
   const honorWallpaperBlobRef = useRef<Blob | null>(null);
+
+  const honorTemplateZipRef = useRef<JSZip | null>(null);
+  const honorTemplateInnerIconsZipRef = useRef<JSZip | null>(null);
+  const honorTemplateIconsEntryPathRef = useRef<string | null>(null);
+  const [honorTemplateName, setHonorTemplateName] = useState('');
+  const [honorTemplateCount, setHonorTemplateCount] = useState(0);
 
   const [batchPhotoOpen, setBatchPhotoOpen] = useState(false);
   const [wallpaperMatchOpen, setWallpaperMatchOpen] = useState(false);
@@ -823,9 +830,20 @@ export function App() {
 
       const extracted = await extractImagesFromFileList(files, galleryOnly);
       if (extracted.mtzTemplateZip) {
-        mtzTemplateZipRef.current = extracted.mtzTemplateZip;
-        mtzInnerIconsZipRef.current = extracted.mtzInnerIconsZip;
-        mtzIconsEntryPathRef.current = extracted.mtzIconsEntryPath;
+        const honorFile = files.find((f) => /\.(hwt|hnt)$/i.test(f.name || ''));
+        if (honorFile) {
+          honorTemplateZipRef.current = extracted.mtzTemplateZip;
+          honorTemplateInnerIconsZipRef.current = extracted.mtzInnerIconsZip;
+          honorTemplateIconsEntryPathRef.current = extracted.mtzIconsEntryPath;
+          setHonorTemplateName(honorFile.name);
+          setHonorTemplateCount(
+            Object.values(extracted.mtzTemplateZip.files).filter((entry) => !entry.dir).length
+          );
+        } else {
+          mtzTemplateZipRef.current = extracted.mtzTemplateZip;
+          mtzInnerIconsZipRef.current = extracted.mtzInnerIconsZip;
+          mtzIconsEntryPathRef.current = extracted.mtzIconsEntryPath;
+        }
       }
 
       const nextList = [...itemsRef.current];
@@ -1254,6 +1272,9 @@ export function App() {
         includeTemplateLayers,
         paletteSpec,
         iconShape: uiPrefs.shape,
+        templateZip: honorTemplateZipRef.current,
+        templateInnerIconsZip: honorTemplateInnerIconsZipRef.current,
+        templateIconsEntryPath: honorTemplateIconsEntryPathRef.current,
       });
       const baseName = (uiPrefs.honorExport.fileName || 'recolored_theme')
         .replace(/[\\/:*?"<>|]/g, '_')
@@ -1264,6 +1285,7 @@ export function App() {
       const wpIncluded = Boolean(wpBlob && wpTarget !== 'none');
       const details = [
         `${current.length} иконок`,
+        honorTemplateZipRef.current ? 'по шаблону' : 'базовый + preview/',
         includeTemplateLayers ? 'слои: фон+маска+рамка' : null,
         authorLabel ? `автор: ${authorLabel}` : null,
         wpIncluded ? 'с обоями' : 'без обоев',
@@ -1418,6 +1440,47 @@ export function App() {
     setHonorWallpaperUrl(null);
     setHonorWallpaperName('');
     setStatusText('Для Honor будут использоваться обои приложения');
+  }, []);
+
+  const handleUploadHonorTemplate = useCallback(async (file: File) => {
+    try {
+      const loaded = await loadHonorTemplateArchive(file);
+      honorTemplateZipRef.current = loaded.zip;
+      honorTemplateInnerIconsZipRef.current = loaded.innerIconsZip;
+      honorTemplateIconsEntryPathRef.current = loaded.iconsEntryPath;
+      setHonorTemplateName(file.name);
+      setHonorTemplateCount(loaded.fileCount);
+      if (/\.hwt$/i.test(file.name)) {
+        setUiPrefs((prev) => ({
+          ...prev,
+          honorExport: {
+            ...prev.honorExport,
+            format: 'hwt',
+          },
+        }));
+      } else if (/\.hnt$/i.test(file.name)) {
+        setUiPrefs((prev) => ({
+          ...prev,
+          honorExport: {
+            ...prev.honorExport,
+            format: 'hnt',
+          },
+        }));
+      }
+      setStatusText(`Шаблон Honor загружен: ${file.name} (${loaded.fileCount} файлов)`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatusText(`Ошибка чтения шаблона Honor: ${msg}`);
+    }
+  }, []);
+
+  const handleClearHonorTemplate = useCallback(() => {
+    honorTemplateZipRef.current = null;
+    honorTemplateInnerIconsZipRef.current = null;
+    honorTemplateIconsEntryPathRef.current = null;
+    setHonorTemplateName('');
+    setHonorTemplateCount(0);
+    setStatusText('Шаблон Honor сброшен (будет собран базовый архив с preview/)');
   }, []);
 
   const handleCopyMtzToHonor = useCallback(() => {
@@ -1638,6 +1701,10 @@ export function App() {
           honorWallpaperName={honorWallpaperName}
           onUploadHonorWallpaper={handleUploadHonorWallpaper}
           onClearHonorWallpaper={handleClearHonorWallpaper}
+          honorTemplateName={honorTemplateName}
+          honorTemplateCount={honorTemplateCount}
+          onUploadHonorTemplate={handleUploadHonorTemplate}
+          onClearHonorTemplate={handleClearHonorTemplate}
           onOpenWallpaperMatch={() => setWallpaperMatchOpen(true)}
           onOpenPresetTransfer={() => setPresetTransferOpen(true)}
           hasIcons={items.length > 0}
