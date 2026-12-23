@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import type {
   DayThemePresetId,
   IconShape,
+  MtzGlobalThemeMode,
   MtzWallpaperTarget,
   NightThemePresetId,
   ThemeMode,
@@ -86,6 +87,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const { mtzExport, themeVariants, themeMode, wallpaper } = uiPrefs;
   const hasSelectedFolder = Boolean(mtzExport.folderName);
   const mtzWpTarget: MtzWallpaperTarget = mtzExport.wallpaperTarget ?? 'none';
+  const mtzGlobalMode: MtzGlobalThemeMode = mtzExport.globalAutoTheme ?? 'full';
+  const canExportMtz = hasIcons || mtzGlobalMode !== 'off';
   const effectiveMtzWpUrl = mtzWallpaperUrl || wallpaperUrl;
   const effectiveMtzWpLabel = mtzWallpaperUrl
     ? mtzWallpaperName || 'Обои для MTZ'
@@ -432,6 +435,49 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
           <div className="color-box">
             <div className="color-top">
+              <span>Автоперекрас всех иконок системы</span>
+            </div>
+            <div
+              className="glow-quick-pos"
+              role="group"
+              aria-label="Режим автоперекраса всех иконок в MTZ"
+              style={{ marginBottom: 6 }}
+            >
+              {(
+                [
+                  { id: 'off', label: 'Выкл' },
+                  { id: 'layers', label: 'Фон + рамка' },
+                  { id: 'full', label: 'Полный' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`ui-pill${mtzGlobalMode === opt.id ? ' active' : ''}`}
+                  onClick={() =>
+                    onUpdateUiPrefs({
+                      mtzExport: {
+                        ...mtzExport,
+                        globalAutoTheme: opt.id,
+                      },
+                    })
+                  }
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <div className="sub" style={{ marginTop: 6 }}>
+              {mtzGlobalMode === 'full'
+                ? 'Вшивает transform_config.xml (GrayScale) + icon_background.png, icon_mask.png и icon_border.png. Xiaomi/POCO/Redmi сами перекрасят даже сторонние иконки без PNG — работает даже без загрузки икон-пака.'
+                : mtzGlobalMode === 'layers'
+                  ? 'Добавляет фон с Glow, маску формы и рамку: все приложения получают единую форму и свечение, но сохраняют родные цвета значков.'
+                  : 'В MTZ попадают только загруженные вами PNG-иконки без глобальных правил для системы.'}
+            </div>
+          </div>
+
+          <div className="color-box">
+            <div className="color-top">
               <span>Автор и название в description.xml</span>
             </div>
             <div className="glow-sliders" style={{ marginTop: 0 }}>
@@ -528,60 +574,58 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               ))}
             </div>
 
-            {mtzWpTarget !== 'none' && (
-              <>
-                {effectiveMtzWpUrl ? (
-                  <div className="wp-preview-wrap" style={{ height: 88, marginBottom: 10 }}>
-                    <img
-                      src={effectiveMtzWpUrl}
-                      alt="Обои для MTZ"
-                      className="wp-preview-img"
-                    />
-                    <div className="wp-preview-meta">
-                      <span className="wp-preview-name">{effectiveMtzWpLabel}</span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="settings-path-box" style={{ marginBottom: 10 }}>
-                    Обои ещё не выбраны. Загрузите фото ниже — оно встроится прямо внутрь `.mtz`.
-                  </div>
-                )}
-
-                <div className="btn-row">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (mtzWallpaperInputRef.current) {
-                        mtzWallpaperInputRef.current.value = '';
-                        mtzWallpaperInputRef.current.click();
-                      }
-                    }}
-                  >
-                    {mtzWallpaperUrl ? 'Заменить фото для MTZ' : 'Выбрать фото для MTZ'}
-                  </button>
-                  <input
-                    ref={mtzWallpaperInputRef}
-                    type="file"
-                    accept="image/*"
-                    style={{ display: 'none' }}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) onUploadMtzWallpaper(file);
-                    }}
-                  />
-                  {mtzWallpaperUrl && (
-                    <button type="button" onClick={onClearMtzWallpaper}>
-                      {wallpaperUrl ? 'Взять из фона' : 'Убрать'}
-                    </button>
-                  )}
+            {effectiveMtzWpUrl && mtzWpTarget !== 'none' && (
+              <div className="wp-preview-wrap" style={{ height: 88, marginBottom: 10 }}>
+                <img
+                  src={effectiveMtzWpUrl}
+                  alt="Обои для MTZ"
+                  className="wp-preview-img"
+                />
+                <div className="wp-preview-meta">
+                  <span className="wp-preview-name">{effectiveMtzWpLabel}</span>
                 </div>
-              </>
+              </div>
             )}
+
+            {!effectiveMtzWpUrl && mtzWpTarget !== 'none' && (
+              <div className="settings-path-box" style={{ marginBottom: 10 }}>
+                Обои ещё не выбраны. Нажмите «Выбрать фото для MTZ» ниже — оно встроится прямо внутрь .mtz.
+              </div>
+            )}
+
+            <div className="btn-row">
+              <button
+                type="button"
+                onClick={() => {
+                  if (mtzWallpaperInputRef.current) {
+                    mtzWallpaperInputRef.current.value = '';
+                    mtzWallpaperInputRef.current.click();
+                  }
+                }}
+              >
+                {mtzWallpaperUrl ? 'Заменить фото для MTZ' : 'Выбрать фото для MTZ'}
+              </button>
+              <input
+                ref={mtzWallpaperInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) onUploadMtzWallpaper(file);
+                }}
+              />
+              {mtzWallpaperUrl && (
+                <button type="button" onClick={onClearMtzWallpaper}>
+                  {wallpaperUrl ? 'Взять из фона' : 'Убрать'}
+                </button>
+              )}
+            </div>
 
             <div className="sub" style={{ marginTop: 6 }}>
               {mtzWpTarget === 'none'
-                ? 'В тему MTZ добавляются только иконки.'
-                : 'Записываются wallpaper/default_wallpaper.jpg и/или default_lock_wallpaper.jpg (конвертируются в JPEG автоматически).'}
+                ? 'Сейчас в MTZ попадают только иконки. Выберите «Везде», «Раб. стол» или нажмите «Выбрать фото для MTZ».'
+                : 'Внутрь .mtz записываются wallpaper/default_wallpaper.jpg и/или default_lock_wallpaper.jpg (конвертация в JPEG автоматическая).'}
             </div>
           </div>
 
@@ -591,11 +635,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               className="primary"
               style={{ flex: 1, justifyContent: 'center' }}
               onClick={onExportMtzNow}
-              disabled={!hasIcons}
+              disabled={!canExportMtz}
             >
               {hasIcons
                 ? `Сохранить MTZ (${iconCount} иконок)`
-                : 'Сначала загрузите иконки в студии'}
+                : mtzGlobalMode !== 'off'
+                  ? 'Сохранить MTZ (автоперекрас всех иконок)'
+                  : 'Сначала загрузите иконки или включите автоперекрас'}
             </button>
           </div>
 

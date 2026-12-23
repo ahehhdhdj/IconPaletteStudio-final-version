@@ -51,6 +51,7 @@ export interface WallpaperPrefs {
 }
 
 export type MtzWallpaperTarget = 'none' | 'both' | 'home' | 'lock';
+export type MtzGlobalThemeMode = 'off' | 'layers' | 'full';
 
 export interface MtzExportPrefs {
   folderName: string;
@@ -58,6 +59,7 @@ export interface MtzExportPrefs {
   fileName: string;
   overwrite: boolean;
   autoDetectPolarity?: boolean; // Авто-определение фона/символа (защита от инверсии)
+  globalAutoTheme?: MtzGlobalThemeMode; // Автоперекрас всех системных иконок в MTZ (transform_config.xml + слои)
   themeTitle?: string;
   themeAuthor?: string;
   themeDesigner?: string;
@@ -111,6 +113,7 @@ export interface PaletteSpec {
   dstFg: [number, number, number];
   mode: RecolorMode;
   invert: boolean;
+  autoDetectPolarity?: boolean;
   shadow: ShadowMode;
   glow: GlowSpec;
 }

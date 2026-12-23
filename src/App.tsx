@@ -99,6 +99,7 @@ const DEFAULT_UI_PREFS: UiPrefs = {
     fileName: 'recolored_theme.mtz',
     overwrite: true,
     autoDetectPolarity: true,
+    globalAutoTheme: 'full',
     themeTitle: '',
     themeAuthor: '',
     themeDesigner: '',
@@ -170,6 +171,7 @@ function loadInitialUiPrefs(): UiPrefs {
           ...DEFAULT_UI_PREFS.mtzExport,
           ...(parsed.mtzExport || {}),
           autoDetectPolarity: parsed.mtzExport?.autoDetectPolarity ?? true,
+          globalAutoTheme: parsed.mtzExport?.globalAutoTheme ?? 'full',
         },
         wallpaper: {
           ...DEFAULT_UI_PREFS.wallpaper,
@@ -344,6 +346,7 @@ export function App() {
       dstFg: hexToRgb(overrides?.fgHex ?? fgHex),
       mode: overrides?.mode ?? mode,
       invert: (overrides?.polarity ?? polarity) === 'invert',
+      autoDetectPolarity: uiPrefs.mtzExport.autoDetectPolarity !== false,
       shadow: overrides?.shadow ?? shadow,
       glow: {
         enabled: overrides?.glowEnabled ?? glowEnabled,
@@ -369,6 +372,7 @@ export function App() {
       fgHex,
       mode,
       polarity,
+      uiPrefs.mtzExport.autoDetectPolarity,
       shadow,
       glowEnabled,
       glowColorHex,
@@ -1099,13 +1103,17 @@ export function App() {
 
   const handleExportMtz = async () => {
     const current = itemsRef.current;
-    if (!current.length) {
-      setStatusText('Сначала загрузите иконки');
+    const globalAutoTheme = uiPrefs.mtzExport.globalAutoTheme ?? 'full';
+    if (!current.length && globalAutoTheme === 'off') {
+      setStatusText('Сначала загрузите иконки или включите автоперекрас в настройках MTZ');
       return;
     }
     try {
       setStatusText('Сборка MTZ...');
-      ensureAllItemsRecolored(current);
+      if (current.length) {
+        ensureAllItemsRecolored(current);
+      }
+      const paletteSpec = current.length ? latestSpecRef.current ?? buildSpec() : buildSpec();
       const wpTarget = uiPrefs.mtzExport.wallpaperTarget ?? 'none';
       const mtzWpBlob =
         wpTarget !== 'none'
@@ -1122,9 +1130,29 @@ export function App() {
           themeDesigner: uiPrefs.mtzExport.themeDesigner,
           wallpaperBlob: mtzWpBlob,
           wallpaperTarget: wpTarget,
+          globalAutoTheme,
+          paletteSpec,
+          iconShape: uiPrefs.shape,
         }
       );
       const fileName = sanitizeMtzFileName(uiPrefs.mtzExport.fileName);
+      const authorLabel = (uiPrefs.mtzExport.themeAuthor || '').trim();
+      const wpIncluded = Boolean(mtzWpBlob && wpTarget !== 'none');
+      const autoLabel =
+        globalAutoTheme === 'full'
+          ? 'автоперекрас: полный'
+          : globalAutoTheme === 'layers'
+            ? 'автоперекрас: фон+рамка'
+            : null;
+      const details = [
+        `${current.length} иконок`,
+        autoLabel,
+        authorLabel ? `автор: ${authorLabel}` : null,
+        wpIncluded ? 'с обоями' : 'без обоев',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
       if (isNativeAndroid() && uiPrefs.mtzExport.folderUri) {
         const saved = await saveBlobToNativeFolder(
           uiPrefs.mtzExport.folderUri,
@@ -1134,7 +1162,7 @@ export function App() {
           uiPrefs.mtzExport.overwrite
         );
         setStatusText(
-          `MTZ сохранён: ${uiPrefs.mtzExport.folderName}/${saved.fileName}`
+          `MTZ сохранён: ${uiPrefs.mtzExport.folderName}/${saved.fileName} (${details})`
         );
         return;
       }
@@ -1146,12 +1174,12 @@ export function App() {
           uiPrefs.mtzExport.overwrite
         );
         setStatusText(
-          `MTZ сохранён: ${uiPrefs.mtzExport.folderName || webMtzDirHandleRef.current.name}/${savedName}`
+          `MTZ сохранён: ${uiPrefs.mtzExport.folderName || webMtzDirHandleRef.current.name}/${savedName} (${details})`
         );
         return;
       }
       await deliverFile(fileName, 'application/octet-stream', blob);
-      setStatusText(`MTZ готов (${current.length} иконок)`);
+      setStatusText(`MTZ готов (${details})`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setStatusText(`Ошибка сборки MTZ: ${msg}`);

@@ -241,7 +241,7 @@ export function makePaletteSpecKey(paletteSpec: PaletteSpec): string {
     g.useSecondColor && g.secondColor
       ? `1:${g.secondColor[0]},${g.secondColor[1]},${g.secondColor[2]}`
       : '0';
-  return `${paletteSpec.dstBg[0]},${paletteSpec.dstBg[1]},${paletteSpec.dstBg[2]}|${paletteSpec.dstFg[0]},${paletteSpec.dstFg[1]},${paletteSpec.dstFg[2]}|${paletteSpec.mode}|${paletteSpec.invert ? 1 : 0}|${paletteSpec.shadow}|${g.enabled ? 1 : 0}|${g.color[0]},${g.color[1]},${g.color[2]}|${g.position}|${g.intensity}|${g.radius}|${g.symbolGlow}|${g.rimGlow}|${g2}|${g.softness ?? 69}|${g.centerFill ?? 0}|${g.offsetX ?? 0}|${g.offsetY ?? 0}|${g.rimThickness ?? 36}|${g.coreBoost ?? 50}|${g.blend ?? 'normal'}`;
+  return `${paletteSpec.dstBg[0]},${paletteSpec.dstBg[1]},${paletteSpec.dstBg[2]}|${paletteSpec.dstFg[0]},${paletteSpec.dstFg[1]},${paletteSpec.dstFg[2]}|${paletteSpec.mode}|${paletteSpec.invert ? 1 : 0}|${paletteSpec.autoDetectPolarity === false ? 0 : 1}|${paletteSpec.shadow}|${g.enabled ? 1 : 0}|${g.color[0]},${g.color[1]},${g.color[2]}|${g.position}|${g.intensity}|${g.radius}|${g.symbolGlow}|${g.rimGlow}|${g2}|${g.softness ?? 69}|${g.centerFill ?? 0}|${g.offsetX ?? 0}|${g.offsetY ?? 0}|${g.rimThickness ?? 36}|${g.coreBoost ?? 50}|${g.blend ?? 'normal'}`;
 }
 
 export function isItemUpToDate(item: IconItem, specKey: string): boolean {
@@ -603,7 +603,9 @@ export function recolorItemPixels(
     item.bgIsLight = detectSourceBgIsLight(src32, w, h, item.lumaBounds, item.hasTile);
   }
 
-  const darkIsFg = paletteSpec.invert ? !item.bgIsLight : item.bgIsLight;
+  const useAutoPolarity = paletteSpec.autoDetectPolarity !== false;
+  const effectiveBgIsLight = useAutoPolarity ? item.bgIsLight : false;
+  const darkIsFg = paletteSpec.invert ? !effectiveBgIsLight : effectiveBgIsLight;
   const spec = makeTargetLut(
     paletteSpec.dstBg,
     paletteSpec.dstFg,
@@ -615,7 +617,7 @@ export function recolorItemPixels(
   const lut = spec.lut;
 
   const shadowMode = paletteSpec.shadow || 'neutral';
-  const useShadow = shadowMode !== 'asis' && item.hasTile && item.bgIsLight;
+  const useShadow = shadowMode !== 'asis' && item.hasTile && effectiveBgIsLight;
   let shadowLimit = -1;
   if (useShadow) {
     const lo = item.lumaBounds.lo;

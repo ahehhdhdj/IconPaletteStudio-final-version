@@ -1,10 +1,19 @@
 import JSZip from 'jszip';
-import type { IconItem, MtzWallpaperTarget, PendingImageTask } from '../types/icon';
+import type {
+  IconItem,
+  IconShape,
+  MtzGlobalThemeMode,
+  MtzWallpaperTarget,
+  PaletteSpec,
+  PendingImageTask,
+} from '../types/icon';
 import {
   baseFileName,
   detectImageMime,
   getExportData,
   isZipOrMtzSignature,
+  recolorItemPixels,
+  SRC_BG,
   uniqueExportName,
 } from './recolorEngine';
 
@@ -303,6 +312,207 @@ export interface MtzBuildOptions {
   themeDesigner?: string;
   wallpaperBlob?: Blob | null;
   wallpaperTarget?: MtzWallpaperTarget;
+  globalAutoTheme?: MtzGlobalThemeMode;
+  paletteSpec?: PaletteSpec;
+  iconShape?: IconShape;
+}
+
+function rgbTupleToHex6(rgb: [number, number, number]): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
+  return [clamp(rgb[0]), clamp(rgb[1]), clamp(rgb[2])]
+    .map((v) => v.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function traceShapePath(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  shape: IconShape,
+  inset = 0
+): void {
+  const s = Math.max(1, size - inset * 2);
+  ctx.beginPath();
+  if (shape === 'shape-circle') {
+    ctx.arc(size / 2, size / 2, s / 2, 0, Math.PI * 2);
+    ctx.closePath();
+    return;
+  }
+  const r = shape === 'shape-square' ? s * 0.06 : s * 0.22;
+  const x = inset;
+  const y = inset;
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + s, y, x + s, y + s, r);
+  ctx.arcTo(x + s, y + s, x, y + s, r);
+  ctx.arcTo(x, y + s, x, y, r);
+  ctx.arcTo(x, y, x + s, y, r);
+  ctx.closePath();
+}
+
+async function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('Не удалось сформировать PNG слоя MTZ'))),
+      'image/png'
+    );
+  });
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
+interface GlobalMtzLayers {
+  maskBytes: Uint8Array;
+  backgroundBytes: Uint8Array;
+  borderBytes: Uint8Array;
+  transformConfigXml: string | null;
+}
+
+async function buildGlobalMtzLayers(
+  spec: PaletteSpec,
+  shape: IconShape,
+  mode: MtzGlobalThemeMode
+): Promise<GlobalMtzLayers> {
+  const size = 256;
+
+  // 1. Mask stencil (opaque white shape, transparent exterior)
+  const maskCanvas = document.createElement('canvas');
+  maskCanvas.width = size;
+  maskCanvas.height = size;
+  const maskCtx = maskCanvas.getContext('2d');
+  if (!maskCtx) {
+    throw new Error('Canvas недоступен для генерации icon_mask.png');
+  }
+  traceShapePath(maskCtx, size, shape);
+  maskCtx.fillStyle = '#ffffff';
+  maskCtx.fill();
+  const maskBytes = await canvasToPngBytes(maskCanvas);
+
+  // 2. Background tile rendered through recolorItemPixels so glow / dual-gradient match studio
+  const len = size * size;
+  const src32 = new Uint32Array(len);
+  const packedSrcBg =
+    0xff000000 | (SRC_BG[2] << 16) | (SRC_BG[1] << 8) | SRC_BG[0];
+  src32.fill(packedSrcBg);
+
+  const scratchCanvas = document.createElement('canvas');
+  scratchCanvas.width = size;
+  scratchCanvas.height = size;
+
+  const scratchItem: IconItem = {
+    id: '__mtz_bg__',
+    name: 'icon_background.png',
+    origName: 'icon_background.png',
+    origExt: 'png',
+    zipPath: 'res/drawable-xxhdpi/icon_background.png',
+    isMask: false,
+    width: size,
+    height: size,
+    canvas: scratchCanvas,
+    src32,
+    dstImageData: null,
+    dst32: null,
+    originalDataUrl: null,
+    recoloredCanvas: null,
+    recoloredDataUrl: null,
+    canvasDirty: true,
+    previewDirty: true,
+    hasTile: true,
+    bgIsLight: false,
+  };
+
+  const bgSpec: PaletteSpec = {
+    ...spec,
+    mode: 'vector',
+    invert: false,
+    autoDetectPolarity: false,
+    shadow: 'remove',
+    glow: {
+      ...spec.glow,
+      symbolGlow: 0,
+    },
+  };
+  recolorItemPixels(scratchItem, bgSpec, true);
+
+  const rawBgCanvas = document.createElement('canvas');
+  rawBgCanvas.width = size;
+  rawBgCanvas.height = size;
+  const rawBgCtx = rawBgCanvas.getContext('2d');
+  if (!rawBgCtx || !scratchItem.dstImageData) {
+    throw new Error('Canvas недоступен для генерации icon_background.png');
+  }
+  rawBgCtx.putImageData(scratchItem.dstImageData, 0, 0);
+
+  const bgCanvas = document.createElement('canvas');
+  bgCanvas.width = size;
+  bgCanvas.height = size;
+  const bgCtx = bgCanvas.getContext('2d');
+  if (!bgCtx) {
+    throw new Error('Canvas недоступен для обрезки icon_background.png');
+  }
+  traceShapePath(bgCtx, size, shape);
+  bgCtx.clip();
+  bgCtx.drawImage(rawBgCanvas, 0, 0);
+  const backgroundBytes = await canvasToPngBytes(bgCanvas);
+
+  // 3. Border / rim glow overlay (transparent center)
+  const borderCanvas = document.createElement('canvas');
+  borderCanvas.width = size;
+  borderCanvas.height = size;
+  const borderCtx = borderCanvas.getContext('2d');
+  if (!borderCtx) {
+    throw new Error('Canvas недоступен для генерации icon_border.png');
+  }
+  if (spec.glow.enabled && spec.glow.rimGlow > 0) {
+    const lineWidth = Math.max(
+      3,
+      Math.round(((spec.glow.rimThickness ?? 36) / 100) * 14)
+    );
+    const alpha = Math.max(0.15, Math.min(0.85, spec.glow.rimGlow / 100));
+    const [r1, g1, b1] = spec.glow.color;
+    const c1 = `rgba(${r1}, ${g1}, ${b1}, ${alpha.toFixed(3)})`;
+    if (spec.glow.useSecondColor && spec.glow.secondColor) {
+      const [r2, g2, b2] = spec.glow.secondColor;
+      const c2 = `rgba(${r2}, ${g2}, ${b2}, ${alpha.toFixed(3)})`;
+      const grad = borderCtx.createLinearGradient(0, 0, size, size);
+      grad.addColorStop(0, c1);
+      grad.addColorStop(1, c2);
+      borderCtx.strokeStyle = grad;
+    } else {
+      borderCtx.strokeStyle = c1;
+    }
+    borderCtx.lineWidth = lineWidth;
+    traceShapePath(borderCtx, size, shape, lineWidth / 2);
+    borderCtx.stroke();
+  }
+  const borderBytes = await canvasToPngBytes(borderCanvas);
+
+  // 4. transform_config.xml for MIUI / HyperOS IconCustomizer global recolor
+  let transformConfigXml: string | null = null;
+  if (mode === 'full') {
+    const bgHex6 = rgbTupleToHex6(spec.dstBg);
+    const fgHex6 = rgbTupleToHex6(spec.dstFg);
+    const glowActive =
+      spec.glow.enabled &&
+      (spec.glow.intensity > 0 || (spec.glow.centerFill ?? 0) > 0);
+    // Transparent BlackColor lets glowing icon_background.png shine through behind fg symbol
+    const bgAlpha = glowActive ? '00' : 'ff';
+    transformConfigXml = [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<Theme>',
+      '  <IconFilters>',
+      '    <Filter name="GrayScale">',
+      `      <Param name="BlackColor" value="#${bgAlpha}${bgHex6}" />`,
+      `      <Param name="WhiteColor" value="#ff${fgHex6}" />`,
+      '    </Filter>',
+      '  </IconFilters>',
+      '</Theme>',
+    ].join('\n');
+  }
+
+  return {
+    maskBytes,
+    backgroundBytes,
+    borderBytes,
+    transformConfigXml,
+  };
 }
 
 function escapeXml(raw: string): string {
@@ -411,6 +621,16 @@ export async function buildMtzArchive(
     allRecolored.push({ targetPath: cleanPath, data: bytes });
   }
 
+  const globalAutoTheme: MtzGlobalThemeMode = options?.globalAutoTheme ?? 'off';
+  const globalLayers =
+    globalAutoTheme !== 'off' && options?.paletteSpec
+      ? await buildGlobalMtzLayers(
+          options.paletteSpec,
+          options.iconShape ?? 'shape-rounded',
+          globalAutoTheme
+        )
+      : null;
+
   const buildInnerIconsZip = async (existingInnerZip: JSZip | null): Promise<Uint8Array> => {
     const innerZip = new JSZip();
     const writtenPaths = new Set<string>();
@@ -420,6 +640,17 @@ export async function buildMtzArchive(
         if (entryObj.dir) continue;
         const lower = normalizeZipPath(origName).toLowerCase();
         const base = lower.split('/').pop() || lower;
+
+        if (
+          globalLayers &&
+          (base === 'icon_background.png' ||
+            base === 'icon_mask.png' ||
+            base === 'icon_border.png' ||
+            (globalLayers.transformConfigXml && lower === 'transform_config.xml'))
+        ) {
+          continue;
+        }
+
         const replacement =
           recoloredByPath.get(lower) ??
           (lower.includes('drawable') ? recoloredByBase.get(base) : undefined);
@@ -434,15 +665,34 @@ export async function buildMtzArchive(
 
     for (const { targetPath, data } of allRecolored) {
       const norm = normalizeZipPath(targetPath);
-      if (!writtenPaths.has(norm.toLowerCase())) {
-        innerZip.file(norm, data);
-        writtenPaths.add(norm.toLowerCase());
-      }
+      const lowerNorm = norm.toLowerCase();
       const base = norm.split('/').pop() || norm;
+      const lowerBase = base.toLowerCase();
+      if (
+        globalLayers &&
+        (lowerBase === 'icon_background.png' ||
+          lowerBase === 'icon_mask.png' ||
+          lowerBase === 'icon_border.png')
+      ) {
+        continue;
+      }
+      if (!writtenPaths.has(lowerNorm)) {
+        innerZip.file(norm, data);
+        writtenPaths.add(lowerNorm);
+      }
       const xxhdpiPath = `res/drawable-xxhdpi/${base}`;
       if (!/^res\/drawable/i.test(norm) && !writtenPaths.has(xxhdpiPath.toLowerCase())) {
         innerZip.file(xxhdpiPath, data);
         writtenPaths.add(xxhdpiPath.toLowerCase());
+      }
+    }
+
+    if (globalLayers) {
+      innerZip.file('res/drawable-xxhdpi/icon_mask.png', globalLayers.maskBytes);
+      innerZip.file('res/drawable-xxhdpi/icon_background.png', globalLayers.backgroundBytes);
+      innerZip.file('res/drawable-xxhdpi/icon_border.png', globalLayers.borderBytes);
+      if (globalLayers.transformConfigXml) {
+        innerZip.file('transform_config.xml', globalLayers.transformConfigXml);
       }
     }
 
