@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import type { IconItem, PendingImageTask } from '../types/icon';
+import type { IconItem, MtzWallpaperTarget, PendingImageTask } from '../types/icon';
 import {
   baseFileName,
   detectImageMime,
@@ -297,15 +297,110 @@ export async function buildZipArchive(items: IconItem[]): Promise<Blob> {
   });
 }
 
+export interface MtzBuildOptions {
+  themeTitle?: string;
+  themeAuthor?: string;
+  themeDesigner?: string;
+  wallpaperBlob?: Blob | null;
+  wallpaperTarget?: MtzWallpaperTarget;
+}
+
+function escapeXml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function upsertXmlTag(xml: string, tag: string, value: string): string {
+  const escaped = escapeXml(value);
+  const tagRe = new RegExp(`<${tag}(?:\\s[^>]*)?>[\\s\\S]*?<\\/${tag}>`, 'i');
+  if (tagRe.test(xml)) {
+    return xml.replace(tagRe, `<${tag}>${escaped}</${tag}>`);
+  }
+  const selfClosingRe = new RegExp(`<${tag}(?:\\s[^>]*)?\\/>`, 'i');
+  if (selfClosingRe.test(xml)) {
+    return xml.replace(selfClosingRe, `<${tag}>${escaped}</${tag}>`);
+  }
+  const closeRe = /(<\/(?:MIUI-Theme|theme)>)/i;
+  if (closeRe.test(xml)) {
+    return xml.replace(closeRe, `  <${tag}>${escaped}</${tag}>\n$1`);
+  }
+  return xml;
+}
+
+async function convertBlobToJpegBytes(
+  blob: Blob,
+  maxDim = 2400,
+  quality = 0.92
+): Promise<Uint8Array> {
+  if (blob.type === 'image/jpeg') {
+    const ab = await blob.arrayBuffer();
+    if (ab.byteLength > 0) return new Uint8Array(ab);
+  }
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Не удалось декодировать обои для MTZ'));
+      el.src = url;
+    });
+    const natW = img.naturalWidth || img.width || 1080;
+    const natH = img.naturalHeight || img.height || 2400;
+    const scale = Math.min(1, maxDim / Math.max(natW, natH));
+    const w = Math.max(1, Math.round(natW * scale));
+    const h = Math.max(1, Math.round(natH * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas недоступен для конвертации обоев');
+    }
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const jpegBlob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('Не удалось сохранить JPEG обоев'))),
+        'image/jpeg',
+        quality
+      );
+    });
+    return new Uint8Array(await jpegBlob.arrayBuffer());
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 export async function buildMtzArchive(
   items: IconItem[],
   mtzTemplateZip: JSZip | null,
   mtzInnerIconsZip: JSZip | null,
-  mtzIconsEntryPath: string | null
+  mtzIconsEntryPath: string | null,
+  options?: MtzBuildOptions
 ): Promise<Blob> {
   const recoloredByPath = new Map<string, Uint8Array>();
   const recoloredByBase = new Map<string, Uint8Array>();
   const allRecolored: Array<{ targetPath: string; data: Uint8Array }> = [];
+
+  const titleTrim = (options?.themeTitle || '').trim();
+  const authorTrim = (options?.themeAuthor || '').trim();
+  const designerTrim = (options?.themeDesigner || '').trim() || authorTrim;
+
+  const wpTarget: MtzWallpaperTarget = options?.wallpaperTarget ?? 'none';
+  const includeHomeWp =
+    Boolean(options?.wallpaperBlob) && (wpTarget === 'both' || wpTarget === 'home');
+  const includeLockWp =
+    Boolean(options?.wallpaperBlob) && (wpTarget === 'both' || wpTarget === 'lock');
+
+  const wallpaperJpegBytes =
+    options?.wallpaperBlob && (includeHomeWp || includeLockWp)
+      ? await convertBlobToJpegBytes(options.wallpaperBlob)
+      : null;
 
   for (const item of items) {
     const exp = await getExportData(item);
@@ -367,7 +462,30 @@ export async function buildMtzArchive(
     for (const [entryName, entryObj] of Object.entries(mtzTemplateZip.files)) {
       if (entryObj.dir) continue;
       const lower = normalizeZipPath(entryName).toLowerCase();
-      if (lower === 'description.xml') hasDescription = true;
+
+      // Skip template wallpaper files being replaced
+      if (includeHomeWp && /^wallpaper\/default_wallpaper\.(jpg|jpeg|png|webp)$/.test(lower)) {
+        continue;
+      }
+      if (includeLockWp && /^wallpaper\/default_lock_wallpaper\.(jpg|jpeg|png|webp)$/.test(lower)) {
+        continue;
+      }
+
+      if (lower === 'description.xml') {
+        hasDescription = true;
+        let descXml = await entryObj.async('string');
+        if (titleTrim) {
+          descXml = upsertXmlTag(descXml, 'title', titleTrim);
+        }
+        if (authorTrim) {
+          descXml = upsertXmlTag(descXml, 'author', authorTrim);
+        }
+        if (designerTrim) {
+          descXml = upsertXmlTag(descXml, 'designer', designerTrim);
+        }
+        outerZip.file(entryName, descXml);
+        continue;
+      }
 
       if (entryName === targetIconsEntry || /(^|\/)icons(\.zip)?$/.test(lower)) {
         let existingInner = mtzInnerIconsZip;
@@ -393,13 +511,25 @@ export async function buildMtzArchive(
     outerZip.file('icons', innerBytes);
   }
 
+  if (wallpaperJpegBytes) {
+    if (includeHomeWp) {
+      outerZip.file('wallpaper/default_wallpaper.jpg', wallpaperJpegBytes);
+    }
+    if (includeLockWp) {
+      outerZip.file('wallpaper/default_lock_wallpaper.jpg', wallpaperJpegBytes);
+    }
+  }
+
   if (!hasDescription) {
+    const finalTitle = escapeXml(titleTrim || 'Recolored Icons');
+    const finalAuthor = escapeXml(authorTrim || 'Icon Palette Studio');
+    const finalDesigner = escapeXml(designerTrim || authorTrim || 'Icon Palette Studio');
     const descXml = [
       '<?xml version="1.0" encoding="utf-8"?>',
       '<MIUI-Theme>',
-      '  <title>Recolored Icons</title>',
-      '  <designer>Icon Palette Studio</designer>',
-      '  <author>Icon Palette Studio</author>',
+      `  <title>${finalTitle}</title>`,
+      `  <designer>${finalDesigner}</designer>`,
+      `  <author>${finalAuthor}</author>`,
       '  <version>1.0</version>',
       '  <uiVersion>15</uiVersion>',
       '</MIUI-Theme>',

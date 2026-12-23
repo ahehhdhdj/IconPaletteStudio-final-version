@@ -98,6 +98,11 @@ const DEFAULT_UI_PREFS: UiPrefs = {
     folderUri: '',
     fileName: 'recolored_theme.mtz',
     overwrite: true,
+    autoDetectPolarity: true,
+    themeTitle: '',
+    themeAuthor: '',
+    themeDesigner: '',
+    wallpaperTarget: 'none',
   },
   wallpaper: {
     enabled: true,
@@ -164,6 +169,7 @@ function loadInitialUiPrefs(): UiPrefs {
         mtzExport: {
           ...DEFAULT_UI_PREFS.mtzExport,
           ...(parsed.mtzExport || {}),
+          autoDetectPolarity: parsed.mtzExport?.autoDetectPolarity ?? true,
         },
         wallpaper: {
           ...DEFAULT_UI_PREFS.wallpaper,
@@ -248,6 +254,11 @@ export function App() {
   const [wallpaperUrl, setWallpaperUrl] = useState<string | null>(null);
   const wallpaperUrlRef = useRef<string | null>(null);
 
+  const [mtzWallpaperUrl, setMtzWallpaperUrl] = useState<string | null>(null);
+  const [mtzWallpaperName, setMtzWallpaperName] = useState('');
+  const mtzWallpaperUrlRef = useRef<string | null>(null);
+  const mtzWallpaperBlobRef = useRef<Blob | null>(null);
+
   const [batchPhotoOpen, setBatchPhotoOpen] = useState(false);
   const [wallpaperMatchOpen, setWallpaperMatchOpen] = useState(false);
   const [presetTransferOpen, setPresetTransferOpen] = useState(false);
@@ -276,6 +287,10 @@ export function App() {
       if (wallpaperUrlRef.current) {
         URL.revokeObjectURL(wallpaperUrlRef.current);
         wallpaperUrlRef.current = null;
+      }
+      if (mtzWallpaperUrlRef.current) {
+        URL.revokeObjectURL(mtzWallpaperUrlRef.current);
+        mtzWallpaperUrlRef.current = null;
       }
       if (batchPhotoUrlRef.current) {
         URL.revokeObjectURL(batchPhotoUrlRef.current);
@@ -956,16 +971,118 @@ export function App() {
       setStatusText('Сначала загрузите иконки');
       return;
     }
+
     ensureAllItemsRecolored(current);
     const usedNames = new Set<string>();
-    let sent = 0;
-    for (const item of current) {
-      const exp = await getExportData(item);
-      await deliverFile(uniqueExportName(exp.fileName, usedNames), exp.mime, exp.blob);
-      sent++;
-      await new Promise((resolve) => window.setTimeout(resolve, 35));
+
+    // 1. Native Android: save all PNGs silently straight into the chosen folder (no 144 Share popups)
+    if (isNativeAndroid()) {
+      let treeUri = uiPrefs.mtzExport.folderUri;
+      let folderName = uiPrefs.mtzExport.folderName;
+
+      if (!treeUri) {
+        try {
+          setStatusText('Выберите папку для сохранения всех иконок...');
+          const picked = await pickNativeMtzSaveFolder();
+          if (picked.cancelled || !picked.treeUri) {
+            setStatusText('Сохранение отменено');
+            return;
+          }
+          treeUri = picked.treeUri;
+          folderName = picked.folderName || 'Выбранная папка';
+          setUiPrefs((prev) => ({
+            ...prev,
+            mtzExport: {
+              ...prev.mtzExport,
+              folderName,
+              folderUri: treeUri,
+            },
+          }));
+        } catch {
+          treeUri = '';
+        }
+      }
+
+      if (treeUri) {
+        let savedCount = 0;
+        let failedCount = 0;
+        setStatusText(`Сохранение иконок: 0 / ${current.length}...`);
+        for (let i = 0; i < current.length; i++) {
+          const item = current[i];
+          try {
+            const exp = await getExportData(item);
+            const targetName = uniqueExportName(exp.fileName, usedNames);
+            await saveBlobToNativeFolder(
+              treeUri,
+              targetName,
+              exp.mime,
+              exp.blob,
+              uiPrefs.mtzExport.overwrite
+            );
+            savedCount++;
+          } catch {
+            failedCount++;
+          }
+          if ((i + 1) % 3 === 0 || i === current.length - 1) {
+            setStatusText(`Сохранение иконок: ${i + 1} / ${current.length}...`);
+            await new Promise((resolve) => window.setTimeout(resolve, 0));
+          }
+        }
+        setStatusText(
+          failedCount > 0
+            ? `Сохранено в ${folderName || 'папку'}: ${savedCount}/${current.length} (ошибок: ${failedCount})`
+            : `Все иконки (${savedCount}) сохранены в ${folderName || 'папку'}`
+        );
+        return;
+      }
     }
-    setStatusText(`Отправлено на скачивание иконок: ${sent}`);
+
+    // 2. Desktop Chrome/Edge with a pre-selected directory handle: write all PNGs directly into folder
+    if (webMtzDirHandleRef.current) {
+      let savedCount = 0;
+      let failedCount = 0;
+      const dirName = uiPrefs.mtzExport.folderName || webMtzDirHandleRef.current.name;
+      setStatusText(`Сохранение иконок: 0 / ${current.length}...`);
+      for (let i = 0; i < current.length; i++) {
+        const item = current[i];
+        try {
+          const exp = await getExportData(item);
+          const targetName = uniqueExportName(exp.fileName, usedNames);
+          await writeBlobToWebDirectory(
+            webMtzDirHandleRef.current,
+            targetName,
+            exp.blob,
+            uiPrefs.mtzExport.overwrite
+          );
+          savedCount++;
+        } catch {
+          failedCount++;
+        }
+        if ((i + 1) % 4 === 0 || i === current.length - 1) {
+          setStatusText(`Сохранение иконок: ${i + 1} / ${current.length}...`);
+          await new Promise((resolve) => window.setTimeout(resolve, 0));
+        }
+      }
+      setStatusText(
+        failedCount > 0
+          ? `Сохранено в ${dirName}: ${savedCount}/${current.length} (ошибок: ${failedCount})`
+          : `Все иконки (${savedCount}) сохранены в ${dirName}`
+      );
+      return;
+    }
+
+    // 3. Single-icon download directly; multiple icons pack into ONE ZIP so browsers/Share never drop files
+    if (current.length === 1) {
+      const exp = await getExportData(current[0]);
+      await deliverFile(exp.fileName, exp.mime, exp.blob);
+      setStatusText(`Скачана иконка: ${exp.fileName}`);
+      return;
+    }
+
+    setStatusText(`Упаковка всех иконок (${current.length}) в один архив...`);
+    const zipBlob = await buildZipArchive(current);
+    await deliverFile('recolored_icons.zip', 'application/zip', zipBlob);
+    setStatusText(`Все иконки (${current.length}) сохранены одним архивом recolored_icons.zip`);
   };
 
   const handleExportZip = async () => {
@@ -989,11 +1106,23 @@ export function App() {
     try {
       setStatusText('Сборка MTZ...');
       ensureAllItemsRecolored(current);
+      const wpTarget = uiPrefs.mtzExport.wallpaperTarget ?? 'none';
+      const mtzWpBlob =
+        wpTarget !== 'none'
+          ? mtzWallpaperBlobRef.current ?? (await loadWallpaperBlob())
+          : null;
       const blob = await buildMtzArchive(
         current,
         mtzTemplateZipRef.current,
         mtzInnerIconsZipRef.current,
-        mtzIconsEntryPathRef.current
+        mtzIconsEntryPathRef.current,
+        {
+          themeTitle: uiPrefs.mtzExport.themeTitle,
+          themeAuthor: uiPrefs.mtzExport.themeAuthor,
+          themeDesigner: uiPrefs.mtzExport.themeDesigner,
+          wallpaperBlob: mtzWpBlob,
+          wallpaperTarget: wpTarget,
+        }
       );
       const fileName = sanitizeMtzFileName(uiPrefs.mtzExport.fileName);
       if (isNativeAndroid() && uiPrefs.mtzExport.folderUri) {
@@ -1069,6 +1198,43 @@ export function App() {
       },
     }));
     setStatusText('Обои удалены');
+  }, []);
+
+  const handleUploadMtzWallpaper = useCallback((file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setStatusText('Выберите изображение для обоев MTZ');
+      return;
+    }
+    if (mtzWallpaperUrlRef.current) {
+      URL.revokeObjectURL(mtzWallpaperUrlRef.current);
+    }
+    const nextUrl = URL.createObjectURL(file);
+    mtzWallpaperUrlRef.current = nextUrl;
+    mtzWallpaperBlobRef.current = file;
+    setMtzWallpaperUrl(nextUrl);
+    setMtzWallpaperName(file.name);
+    setUiPrefs((prev) => ({
+      ...prev,
+      mtzExport: {
+        ...prev.mtzExport,
+        wallpaperTarget:
+          !prev.mtzExport.wallpaperTarget || prev.mtzExport.wallpaperTarget === 'none'
+            ? 'both'
+            : prev.mtzExport.wallpaperTarget,
+      },
+    }));
+    setStatusText(`Обои для MTZ выбраны: ${file.name}`);
+  }, []);
+
+  const handleClearMtzWallpaper = useCallback(() => {
+    if (mtzWallpaperUrlRef.current) {
+      URL.revokeObjectURL(mtzWallpaperUrlRef.current);
+      mtzWallpaperUrlRef.current = null;
+    }
+    mtzWallpaperBlobRef.current = null;
+    setMtzWallpaperUrl(null);
+    setMtzWallpaperName('');
+    setStatusText('Для MTZ будут использоваться обои приложения');
   }, []);
 
   const handleApplyCustomImage = useCallback(
@@ -1236,7 +1402,12 @@ export function App() {
           wallpaperUrl={wallpaperUrl}
           onUploadWallpaper={handleUploadWallpaper}
           onClearWallpaper={handleClearWallpaper}
+          mtzWallpaperUrl={mtzWallpaperUrl}
+          mtzWallpaperName={mtzWallpaperName}
+          onUploadMtzWallpaper={handleUploadMtzWallpaper}
+          onClearMtzWallpaper={handleClearMtzWallpaper}
           onOpenWallpaperMatch={() => setWallpaperMatchOpen(true)}
+          onOpenPresetTransfer={() => setPresetTransferOpen(true)}
           hasIcons={items.length > 0}
           iconCount={items.length}
           statusText={statusText}

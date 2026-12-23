@@ -50,11 +50,18 @@ export interface WallpaperPrefs {
   surfaceOpacity: number; // 55..100 %
 }
 
+export type MtzWallpaperTarget = 'none' | 'both' | 'home' | 'lock';
+
 export interface MtzExportPrefs {
   folderName: string;
   folderUri: string;
   fileName: string;
   overwrite: boolean;
+  autoDetectPolarity?: boolean; // Авто-определение фона/символа (защита от инверсии)
+  themeTitle?: string;
+  themeAuthor?: string;
+  themeDesigner?: string;
+  wallpaperTarget?: MtzWallpaperTarget;
 }
 
 export interface UiPrefs {

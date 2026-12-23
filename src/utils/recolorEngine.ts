@@ -403,10 +403,32 @@ export function detectSourceBgIsLight(
   src32: Uint32Array,
   w: number,
   h: number,
-  bounds?: LumaBounds
+  bounds?: LumaBounds,
+  hasTile?: boolean
 ): boolean {
   const lumaAt = (px: number) =>
     (77 * (px & 0xff) + 150 * ((px >>> 8) & 0xff) + 29 * ((px >>> 16) & 0xff)) >> 8;
+
+  // If icon has no solid background plate (floating transparent glyph),
+  // non-transparent pixels are the glyph itself.
+  if (hasTile === false) {
+    let glyphLumaSum = 0;
+    let glyphCount = 0;
+    for (let i = 0; i < src32.length; i++) {
+      const px = src32[i];
+      if (px >>> 24 >= 140) {
+        glyphLumaSum += lumaAt(px);
+        glyphCount++;
+      }
+    }
+    if (glyphCount > 0) {
+      const avg = glyphLumaSum / glyphCount;
+      // If glyph is dark (avg < 128), dark is FG (return true)
+      // If glyph is light (avg >= 128), light is FG, so darkIsFg is false
+      return avg < 128;
+    }
+  }
+
   const inset = Math.max(1, Math.round(Math.min(w, h) * 0.04));
   let sum = 0;
   let n = 0;
@@ -567,8 +589,18 @@ export function recolorItemPixels(
     item.lumaBounds = computeIconLumaBounds(item.src32);
   }
 
+  const src32 = item.src32;
+
+  if (item.hasTile === undefined) {
+    let solid = 0;
+    for (let i = 0; i < len; i++) {
+      if (src32[i] >>> 24 >= 250) solid++;
+    }
+    item.hasTile = solid >= len * 0.4;
+  }
+
   if (item.bgIsLight === undefined) {
-    item.bgIsLight = detectSourceBgIsLight(item.src32, w, h, item.lumaBounds);
+    item.bgIsLight = detectSourceBgIsLight(src32, w, h, item.lumaBounds, item.hasTile);
   }
 
   const darkIsFg = paletteSpec.invert ? !item.bgIsLight : item.bgIsLight;
@@ -579,17 +611,8 @@ export function recolorItemPixels(
     item.lumaBounds,
     darkIsFg
   );
-  const src32 = item.src32;
   const dst32 = item.dst32!;
   const lut = spec.lut;
-
-  if (item.hasTile === undefined) {
-    let solid = 0;
-    for (let i = 0; i < len; i++) {
-      if (src32[i] >>> 24 >= 250) solid++;
-    }
-    item.hasTile = solid >= len * 0.4;
-  }
 
   const shadowMode = paletteSpec.shadow || 'neutral';
   const useShadow = shadowMode !== 'asis' && item.hasTile && item.bgIsLight;
