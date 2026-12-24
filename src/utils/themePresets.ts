@@ -319,15 +319,17 @@ export function applyUiThemeToDocument(
     '--accent-soft',
     isLight ? 'rgba(17, 24, 39, 0.045)' : 'rgba(255, 255, 255, 0.05)'
   );
-  rootStyle.setProperty('--accent-ring', hexToRgba(activeAccent, 0.34));
+  rootStyle.setProperty(
+    '--accent-ring',
+    isLight ? 'rgba(17, 24, 39, 0.14)' : 'rgba(255, 255, 255, 0.14)'
+  );
   rootStyle.setProperty('--checker-a', tokens.checkerA);
   rootStyle.setProperty('--checker-b', tokens.checkerB);
   rootStyle.setProperty('--shadow-color', tokens.shadowColor);
   rootStyle.setProperty('--wp-blur', `${Math.max(0, Math.min(40, wp?.blur ?? 14))}px`);
   rootStyle.setProperty('--wp-dim', `${Math.max(0, Math.min(0.92, (wp?.dim ?? 42) / 100))}`);
 
-  // Refined iOS 26 Liquid Glass optical tokens
-  rootStyle.setProperty('--liquid-active', isLight ? '#007AFF' : '#32B4FF');
+  // Neutral surface tokens (used when wallpaper or subtle contrast is active)
   rootStyle.setProperty(
     '--glass-surface',
     hasActiveWallpaper
@@ -381,11 +383,8 @@ export function applyUiThemeToDocument(
       : '0 22px 48px -20px rgba(0, 0, 0, 0.72)'
   );
 
-  const isLiquid = prefs.liquidGlass !== false;
   document.body.classList.toggle('ui-light', isLight);
   document.body.classList.toggle('ui-compact', Boolean(prefs.compact));
-  document.body.classList.toggle('ui-liquid', isLiquid);
-  document.body.classList.toggle('ui-classic', !isLiquid);
   document.body.classList.toggle('has-wallpaper', hasActiveWallpaper);
 
   return isLight;

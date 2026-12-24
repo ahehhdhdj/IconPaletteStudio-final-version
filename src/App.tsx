@@ -29,7 +29,6 @@ import {
   buildZipArchive,
   extractImagesFromFileList,
 } from './utils/archiveHandler';
-import { installLiquidDynamics } from './utils/liquidDynamics';
 import {
   isNativeAndroid,
   pickNativeAndroidFolder,
@@ -87,7 +86,6 @@ const DEFAULT_UI_PREFS: UiPrefs = {
   light: false,
   themeMode: 'dark',
   compact: false,
-  liquidGlass: true,
   accent: '#4f6280',
   shape: 'shape-rounded',
   themeVariants: {
@@ -156,7 +154,6 @@ function loadInitialUiPrefs(): UiPrefs {
       return {
         ...DEFAULT_UI_PREFS,
         ...parsed,
-        liquidGlass: parsed.liquidGlass !== false,
         accent: calmAccent(parsed.accent, DEFAULT_UI_PREFS.accent),
         themeMode,
         themeVariants: {
@@ -256,10 +253,6 @@ export function App() {
     }
     return undefined;
   }, []);
-
-  useEffect(() => {
-    return installLiquidDynamics(uiPrefs.liquidGlass !== false);
-  }, [uiPrefs.liquidGlass]);
 
   const [wallpaperUrl, setWallpaperUrl] = useState<string | null>(null);
   const wallpaperUrlRef = useRef<string | null>(null);
@@ -1423,7 +1416,6 @@ export function App() {
           ariaLabel="Разделы приложения"
           value={activeTab}
           onChange={setActiveTab}
-          liquidEnabled={uiPrefs.liquidGlass !== false}
           options={[
             {
               value: 'studio',

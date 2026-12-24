@@ -12,7 +12,6 @@ interface LiquidGlassTabsProps<T extends string> {
   onChange: (next: T) => void;
   ariaLabel?: string;
   className?: string;
-  liquidEnabled?: boolean;
 }
 
 interface ThumbMetrics {
@@ -21,9 +20,9 @@ interface ThumbMetrics {
   ready: boolean;
 }
 
-function rubberBand(offset: number, limit = 16): number {
+function rubberBand(offset: number, limit = 12): number {
   const abs = Math.abs(offset);
-  const damped = (limit * abs) / (abs + limit * 2.2);
+  const damped = (limit * abs) / (abs + limit * 2.4);
   return Math.sign(offset) * damped;
 }
 
@@ -33,50 +32,27 @@ export function LiquidGlassTabs<T extends string>({
   onChange,
   ariaLabel,
   className,
-  liquidEnabled = true,
 }: LiquidGlassTabsProps<T>): React.ReactElement {
   const trackRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
   const btnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [metrics, setMetrics] = useState<ThumbMetrics>({ left: 4, width: 0, ready: false });
-  const [isPressed, setIsPressed] = useState(false);
-  const [isSliding, setIsSliding] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const [shellRebound, setShellRebound] = useState(false);
 
   const metricsRef = useRef<ThumbMetrics>(metrics);
   metricsRef.current = metrics;
 
-  const slideTimerRef = useRef<number | null>(null);
-  const reboundTimerRef = useRef<number | null>(null);
   const rafIdRef = useRef<number | null>(null);
-
-  // Pure ref-driven motion state (120/144Hz zero-React-render drag updates)
-  const motionRef = useRef({
-    thumbX: 4,
-    scaleX: 1,
-    scaleY: 1,
-    shellTx: 0,
-    shellTy: 0,
-    shellSx: 1,
-    shellSy: 1,
-    velStretch: 0,
-  });
+  const thumbXRef = useRef(4);
 
   const dragStateRef = useRef<{
     pointerId: number;
     startX: number;
-    startY: number;
-    lastX: number;
-    lastT: number;
     trackWidth: number;
     trackLeft: number;
     active: boolean;
     lastValue: T;
-    lastHoverIdx: number | null;
     pendingClientX: number;
-    pendingClientY: number;
   } | null>(null);
 
   const activeIndex = Math.max(
@@ -84,23 +60,13 @@ export function LiquidGlassTabs<T extends string>({
     options.findIndex((opt) => opt.value === value)
   );
 
-  const applyMotionToDom = useCallback(() => {
-    const track = trackRef.current;
+  const applyThumbX = useCallback((x: number) => {
+    thumbXRef.current = x;
     const thumb = thumbRef.current;
-    const m = motionRef.current;
-    if (track) {
-      if (liquidEnabled) {
-        track.style.transform = `translate3d(${m.shellTx.toFixed(2)}px, ${m.shellTy.toFixed(2)}px, 0) scaleX(${m.shellSx.toFixed(3)}) scaleY(${m.shellSy.toFixed(3)})`;
-      } else {
-        track.style.transform = '';
-      }
-    }
     if (thumb) {
-      thumb.style.transform = liquidEnabled
-        ? `translate3d(${m.thumbX.toFixed(2)}px, 0, 0) scaleX(${m.scaleX.toFixed(3)}) scaleY(${m.scaleY.toFixed(3)})`
-        : `translate3d(${m.thumbX.toFixed(2)}px, 0, 0)`;
+      thumb.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
     }
-  }, [liquidEnabled]);
+  }, []);
 
   const cancelRaf = () => {
     if (rafIdRef.current !== null) {
@@ -108,79 +74,6 @@ export function LiquidGlassTabs<T extends string>({
       rafIdRef.current = null;
     }
   };
-
-  const clearTimers = () => {
-    cancelRaf();
-    if (slideTimerRef.current !== null) {
-      window.clearTimeout(slideTimerRef.current);
-      slideTimerRef.current = null;
-    }
-    if (reboundTimerRef.current !== null) {
-      window.clearTimeout(reboundTimerRef.current);
-      reboundTimerRef.current = null;
-    }
-  };
-
-  const resetShellToNeutral = useCallback(() => {
-    const m = motionRef.current;
-    m.shellTx = 0;
-    m.shellTy = 0;
-    m.shellSx = 1;
-    m.shellSy = 1;
-    applyMotionToDom();
-  }, [applyMotionToDom]);
-
-  const triggerShellBounce = useCallback(
-    (dir = 0) => {
-      if (!liquidEnabled) return;
-      const m = motionRef.current;
-      m.shellTx = dir * 3;
-      m.shellTy = 0;
-      m.shellSx = 1.028;
-      m.shellSy = 0.988;
-      setShellRebound(true);
-      applyMotionToDom();
-      if (reboundTimerRef.current !== null) {
-        window.clearTimeout(reboundTimerRef.current);
-      }
-      window.requestAnimationFrame(() => {
-        resetShellToNeutral();
-      });
-      reboundTimerRef.current = window.setTimeout(() => {
-        setShellRebound(false);
-        reboundTimerRef.current = null;
-      }, 420);
-    },
-    [liquidEnabled, applyMotionToDom, resetShellToNeutral]
-  );
-
-  const triggerSlideBubble = useCallback(
-    (direction = 0) => {
-      if (!liquidEnabled) return;
-      setIsSliding(true);
-      const m = motionRef.current;
-      m.thumbX = metricsRef.current.left;
-      m.scaleX = direction !== 0 ? 1.18 : 1.12;
-      m.scaleY = 1.24;
-      applyMotionToDom();
-      if (direction !== 0) {
-        triggerShellBounce(direction);
-      }
-      if (slideTimerRef.current !== null) {
-        window.clearTimeout(slideTimerRef.current);
-      }
-      slideTimerRef.current = window.setTimeout(() => {
-        setIsSliding(false);
-        motionRef.current.velStretch = 0;
-        motionRef.current.scaleX = 1;
-        motionRef.current.scaleY = 1;
-        motionRef.current.thumbX = metricsRef.current.left;
-        applyMotionToDom();
-        slideTimerRef.current = null;
-      }, 280);
-    },
-    [liquidEnabled, applyMotionToDom, triggerShellBounce]
-  );
 
   const measureActive = useCallback(() => {
     const track = trackRef.current;
@@ -195,26 +88,19 @@ export function LiquidGlassTabs<T extends string>({
       return { left, width, ready: true };
     });
     if (!dragStateRef.current?.active) {
-      motionRef.current.thumbX = left;
-      applyMotionToDom();
+      applyThumbX(left);
     }
-  }, [activeIndex, applyMotionToDom]);
+  }, [activeIndex, applyThumbX]);
 
   useLayoutEffect(() => {
     measureActive();
-  }, [measureActive, options.length, liquidEnabled]);
+  }, [measureActive, options.length]);
 
   useLayoutEffect(() => {
-    if (!isDragging && !isPressed) {
-      const m = motionRef.current;
-      m.thumbX = metrics.left;
-      if (!isSliding) {
-        m.scaleX = 1;
-        m.scaleY = 1;
-      }
-      applyMotionToDom();
+    if (!isDragging) {
+      applyThumbX(metrics.left);
     }
-  }, [metrics.left, isDragging, isPressed, isSliding, applyMotionToDom]);
+  }, [metrics.left, isDragging, applyThumbX]);
 
   useEffect(() => {
     const track = trackRef.current;
@@ -224,16 +110,7 @@ export function LiquidGlassTabs<T extends string>({
     return () => ro.disconnect();
   }, [measureActive]);
 
-  useEffect(() => clearTimers, []);
-
-  const prevIndexRef = useRef(activeIndex);
-  useEffect(() => {
-    if (prevIndexRef.current !== activeIndex) {
-      const dir = Math.sign(activeIndex - prevIndexRef.current);
-      prevIndexRef.current = activeIndex;
-      triggerSlideBubble(dir);
-    }
-  }, [activeIndex, triggerSlideBubble]);
+  useEffect(() => () => cancelRaf(), []);
 
   const resolveOptionIndexAtClientX = useCallback(
     (clientX: number): number => {
@@ -265,117 +142,53 @@ export function LiquidGlassTabs<T extends string>({
     if (!state || !state.active) return;
 
     const clientX = state.pendingClientX;
-    const clientY = state.pendingClientY;
-    const dx = clientX - state.startX;
-    const dy = clientY - state.startY;
     const curMetrics = metricsRef.current;
     const pad = 4;
-    const half = Math.max(28, curMetrics.width / 2);
+    const half = Math.max(24, curMetrics.width / 2);
     const minCenter = pad + half;
     const maxCenter = state.trackWidth - pad - half;
     const localX = clientX - state.trackLeft;
 
-    let overshoot = 0;
     let nextCenter = localX;
     if (localX < minCenter) {
-      overshoot = localX - minCenter;
-      nextCenter = minCenter + rubberBand(overshoot, 20);
+      nextCenter = minCenter + rubberBand(localX - minCenter, 12);
     } else if (localX > maxCenter) {
-      overshoot = localX - maxCenter;
-      nextCenter = maxCenter + rubberBand(overshoot, 20);
+      nextCenter = maxCenter + rubberBand(localX - maxCenter, 12);
     }
 
-    const now = performance.now();
-    const dt = Math.max(4, now - state.lastT);
-    const vx = Math.abs(clientX - state.lastX) / dt;
-    state.lastX = clientX;
-    state.lastT = now;
-
-    const m = motionRef.current;
-    const targetStretch = Math.min(0.14, vx * 0.085);
-    m.velStretch = m.velStretch * 0.65 + targetStretch * 0.35;
-
-    const absOvershoot = Math.abs(overshoot);
-    const extraX = Math.min(0.085, (Math.abs(dx) / 240) * 0.035 + (absOvershoot / 80) * 0.055);
-    const extraY = Math.min(0.1, (Math.abs(dy) / 130) * 0.085);
-
-    m.thumbX = nextCenter - curMetrics.width / 2;
-    m.scaleX = 1.12 + m.velStretch;
-    m.scaleY = 1.24 + m.velStretch * 0.25;
-    m.shellTx = rubberBand(dx * 0.1 + overshoot * 0.44, 16);
-    m.shellTy = rubberBand(dy * 0.28, 12);
-    m.shellSx = 1.016 + extraX - extraY * 0.28;
-    m.shellSy = 1.02 + extraY - extraX * 0.24;
-    applyMotionToDom();
+    applyThumbX(nextCenter - curMetrics.width / 2);
 
     const idx = resolveOptionIndexAtClientX(clientX);
-    if (idx !== state.lastHoverIdx) {
-      state.lastHoverIdx = idx;
-      setHoverIdx(idx);
-    }
     const nextVal = options[idx]?.value;
     if (nextVal && nextVal !== state.lastValue) {
       state.lastValue = nextVal;
       onChange(nextVal);
     }
-  }, [applyMotionToDom, onChange, options, resolveOptionIndexAtClientX]);
+  }, [applyThumbX, onChange, options, resolveOptionIndexAtClientX]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!liquidEnabled) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const track = trackRef.current;
     if (!track) return;
     const rect = track.getBoundingClientRect();
-    const now = performance.now();
-    const idx = resolveOptionIndexAtClientX(e.clientX);
-    const btn = btnRefs.current[idx];
-    const snappedLeft = btn ? btn.offsetLeft : metricsRef.current.left;
 
     dragStateRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
-      startY: e.clientY,
-      lastX: e.clientX,
-      lastT: now,
       trackWidth: rect.width,
       trackLeft: rect.left,
       active: false,
       lastValue: value,
-      lastHoverIdx: idx,
       pendingClientX: e.clientX,
-      pendingClientY: e.clientY,
     };
-
-    const m = motionRef.current;
-    m.thumbX = snappedLeft;
-    m.scaleX = 1.12;
-    m.scaleY = 1.24;
-    m.shellTx = 0;
-    m.shellTy = 0;
-    m.shellSx = 1.018;
-    m.shellSy = 1.022;
-    setShellRebound(false);
-    setIsPressed(true);
-    setHoverIdx(idx);
-    applyMotionToDom();
-
-    const nextVal = options[idx]?.value;
-    if (nextVal && nextVal !== value) {
-      dragStateRef.current.lastValue = nextVal;
-      onChange(nextVal);
-    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!liquidEnabled) return;
     const state = dragStateRef.current;
     if (!state || state.pointerId !== e.pointerId) return;
     state.pendingClientX = e.clientX;
-    state.pendingClientY = e.clientY;
     if (!state.active) {
-      const dx = e.clientX - state.startX;
-      const dy = e.clientY - state.startY;
-      if (Math.hypot(dx, dy) < 4) return;
+      if (Math.abs(e.clientX - state.startX) < 6) return;
       state.active = true;
       setIsDragging(true);
       try {
@@ -395,32 +208,14 @@ export function LiquidGlassTabs<T extends string>({
     cancelRaf();
     const wasDragging = state.active;
     dragStateRef.current = null;
-    setIsPressed(false);
-    setHoverIdx(null);
-    setShellRebound(true);
-    resetShellToNeutral();
-    if (reboundTimerRef.current !== null) {
-      window.clearTimeout(reboundTimerRef.current);
-    }
-    reboundTimerRef.current = window.setTimeout(() => {
-      setShellRebound(false);
-      reboundTimerRef.current = null;
-    }, 420);
-
     if (wasDragging) {
       setIsDragging(false);
-      triggerSlideBubble(0);
+      applyThumbX(metricsRef.current.left);
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
       } catch {
         // Ignore
       }
-    } else {
-      motionRef.current.velStretch = 0;
-      motionRef.current.thumbX = metricsRef.current.left;
-      motionRef.current.scaleX = 1;
-      motionRef.current.scaleY = 1;
-      applyMotionToDom();
     }
   };
 
@@ -437,27 +232,15 @@ export function LiquidGlassTabs<T extends string>({
     }
   };
 
-  const isBubbleActive = liquidEnabled && (isPressed || isDragging || isSliding);
-
   const thumbClass = [
     'liquid-tab-thumb',
     metrics.ready ? 'is-ready' : '',
-    isBubbleActive ? 'is-bubble' : '',
     isDragging ? 'is-dragging' : '',
   ]
     .filter(Boolean)
     .join(' ');
 
-  const trackClass = [
-    'liquid-tabs',
-    !liquidEnabled ? 'is-classic' : '',
-    isBubbleActive ? 'is-lens-open' : '',
-    shellRebound ? 'is-shell-rebound' : '',
-    isDragging ? 'is-shell-dragging' : '',
-    className || '',
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const trackClass = ['liquid-tabs', className || ''].filter(Boolean).join(' ');
 
   return (
     <div
@@ -479,15 +262,11 @@ export function LiquidGlassTabs<T extends string>({
         style={{
           width: metrics.width > 0 ? `${metrics.width}px` : undefined,
         }}
-      >
-        {liquidEnabled && <span className="liquid-tab-thumb-specular" />}
-      </div>
+      />
 
       <div className="liquid-tabs-base-row">
         {options.map((opt, idx) => {
           const isActive = opt.value === value;
-          const isMagnified =
-            isBubbleActive && (hoverIdx !== null ? hoverIdx === idx : isActive);
           return (
             <button
               key={opt.value}
@@ -498,11 +277,9 @@ export function LiquidGlassTabs<T extends string>({
               role="tab"
               aria-selected={isActive}
               tabIndex={isActive ? 0 : -1}
-              className={`liquid-tab-btn${isActive ? ' active' : ''}${isMagnified ? ' is-magnified' : ''}`}
+              className={`liquid-tab-btn${isActive ? ' active' : ''}`}
               onClick={() => {
                 if (opt.value !== value) {
-                  const dir = Math.sign(idx - activeIndex);
-                  triggerSlideBubble(dir);
                   onChange(opt.value);
                 }
               }}

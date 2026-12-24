@@ -70,7 +70,6 @@ export interface UiPrefs {
   light: boolean;
   themeMode: ThemeMode;
   compact: boolean;
-  liquidGlass?: boolean;
   accent: string;
   shape: IconShape;
   themeVariants: ThemeVariantPrefs;
