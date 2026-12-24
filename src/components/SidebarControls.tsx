@@ -15,6 +15,7 @@ import { getContrastRatio, suggestContrastFix } from '../utils/contrastAndPreset
 import { normalizeHex } from '../utils/recolorEngine';
 import { initScrollGuard, isScrollActiveOrFast } from '../utils/scrollGuard';
 import { QUICK_THEMES } from '../utils/themePresets';
+import type { HarmonyKind } from '../utils/studioTools';
 import { LiveIconPreview } from './LiveIconPreview';
 
 const ACCENT_OPTIONS = ['#4f6280', '#3b7365', '#8c3b4c', '#8a6b43'];
@@ -451,6 +452,10 @@ interface SidebarControlsProps {
   onSaveUserPreset: (name: string) => void;
   onApplyUserPreset: (preset: SavedUserPreset) => void;
   onDeleteUserPreset: (id: string) => void;
+  autoCrop: boolean;
+  onAutoCropChange: (val: boolean) => void;
+  onGenerateHarmony: (kind: HarmonyKind) => void;
+  onOpenPaletteCompare: () => void;
 }
 
 export const SidebarControls: React.FC<SidebarControlsProps> = ({
@@ -542,6 +547,10 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   onSaveUserPreset,
   onApplyUserPreset,
   onDeleteUserPreset,
+  autoCrop,
+  onAutoCropChange,
+  onGenerateHarmony,
+  onOpenPaletteCompare,
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const [glowAdvOpen, setGlowAdvOpen] = useState(false);
@@ -918,6 +927,56 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
       </div>
 
       <div className="color-box">
+        <div className="color-top" style={{ marginBottom: 7 }}>
+          <span>Подбор гармонии</span>
+          <button
+            type="button"
+            className="ui-pill"
+            onClick={onOpenPaletteCompare}
+          >
+            2×2 Сравнение
+          </button>
+        </div>
+        <div className="harmony-strip">
+          <button
+            type="button"
+            className="ui-pill"
+            onClick={() => onGenerateHarmony('random')}
+          >
+            Случайная
+          </button>
+          <button
+            type="button"
+            className="ui-pill"
+            onClick={() => onGenerateHarmony('monochrome')}
+          >
+            Моно
+          </button>
+          <button
+            type="button"
+            className="ui-pill"
+            onClick={() => onGenerateHarmony('complementary')}
+          >
+            Компл.
+          </button>
+          <button
+            type="button"
+            className="ui-pill"
+            onClick={() => onGenerateHarmony('analogous')}
+          >
+            Родств.
+          </button>
+          <button
+            type="button"
+            className="ui-pill"
+            onClick={() => onGenerateHarmony('pastel')}
+          >
+            Пастель
+          </button>
+        </div>
+      </div>
+
+      <div className="color-box">
         <div className="color-top" style={{ marginBottom: glowEnabled ? 10 : 0 }}>
           <span>Свечение (Glow)</span>
           <button
@@ -1213,7 +1272,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
         >
           <span>Масштаб, обводка и тень</span>
           <div style={{ display: 'flex', gap: 6 }}>
-            {(symbolScale !== 100 || outlineWidth > 0 || shadowBlur > 0) && (
+            {(symbolScale !== 100 || outlineWidth > 0 || shadowBlur > 0 || autoCrop) && (
               <button
                 type="button"
                 className="ui-pill"
@@ -1234,6 +1293,21 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
 
         {fxOpen && (
           <div className="glow-sliders" style={{ marginTop: 4 }}>
+            <div className="color-top" style={{ marginBottom: 4 }}>
+              <div>
+                <span style={{ fontSize: 12 }}>Авто-кроп и центрирование</span>
+                <div className="sub" style={{ marginTop: 2 }}>
+                  Обрезает лишние прозрачные поля и выравнивает размер
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`ui-pill${autoCrop ? ' active' : ''}`}
+                onClick={() => onAutoCropChange(!autoCrop)}
+              >
+                {autoCrop ? 'Вкл' : 'Выкл'}
+              </button>
+            </div>
             <div className="glow-slider-row">
               <div className="glow-slider-head">
                 <span>Масштаб иконки</span>

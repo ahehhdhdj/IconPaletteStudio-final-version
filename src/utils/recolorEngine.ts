@@ -3,6 +3,7 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import UPNG from 'upng-js';
 import type {
+  ExportShapeMask,
   IconItem,
   LumaBounds,
   PaletteSpec,
@@ -242,7 +243,7 @@ export function makePaletteSpecKey(paletteSpec: PaletteSpec): string {
       ? `1:${g.secondColor[0]},${g.secondColor[1]},${g.secondColor[2]}`
       : '0';
   const oc = paletteSpec.outlineColor;
-  const fx = `${paletteSpec.symbolScale ?? 100}|${paletteSpec.outlineWidth ?? 0}|${oc ? `${oc[0]},${oc[1]},${oc[2]}` : '255,255,255'}|${paletteSpec.shadowBlur ?? 0}|${paletteSpec.shadowOpacity ?? 35}`;
+  const fx = `${paletteSpec.symbolScale ?? 100}|${paletteSpec.outlineWidth ?? 0}|${oc ? `${oc[0]},${oc[1]},${oc[2]}` : '255,255,255'}|${paletteSpec.shadowBlur ?? 0}|${paletteSpec.shadowOpacity ?? 35}|${paletteSpec.autoCrop ? 1 : 0}`;
   return `${paletteSpec.dstBg[0]},${paletteSpec.dstBg[1]},${paletteSpec.dstBg[2]}|${paletteSpec.dstFg[0]},${paletteSpec.dstFg[1]},${paletteSpec.dstFg[2]}|${paletteSpec.mode}|${paletteSpec.invert ? 1 : 0}|${paletteSpec.autoDetectPolarity === false ? 0 : 1}|${paletteSpec.shadow}|${g.enabled ? 1 : 0}|${g.color[0]},${g.color[1]},${g.color[2]}|${g.position}|${g.intensity}|${g.radius}|${g.symbolGlow}|${g.rimGlow}|${g2}|${g.softness ?? 69}|${g.centerFill ?? 0}|${g.offsetX ?? 0}|${g.offsetY ?? 0}|${g.rimThickness ?? 36}|${g.coreBoost ?? 50}|${g.blend ?? 'normal'}|${fx}`;
 }
 
@@ -1341,8 +1342,9 @@ function applyGlobalIconEffects(item: IconItem, spec: PaletteSpec): void {
   const outlineW = Math.max(0, Math.min(8, spec.outlineWidth ?? 0));
   const shadowBlur = Math.max(0, Math.min(18, spec.shadowBlur ?? 0));
   const shadowOpacity = Math.max(0, Math.min(80, spec.shadowOpacity ?? 35));
+  const autoCrop = Boolean(spec.autoCrop);
 
-  if (symScale === 100 && outlineW === 0 && shadowBlur === 0) {
+  if (!autoCrop && symScale === 100 && outlineW === 0 && shadowBlur === 0) {
     return;
   }
   if (!item.dstImageData || !item.dst32) return;
@@ -1358,7 +1360,38 @@ function applyGlobalIconEffects(item: IconItem, spec: PaletteSpec): void {
   ctxA.clearRect(0, 0, w, h);
   ctxA.putImageData(item.dstImageData, 0, 0);
 
-  // 1. Scale inner symbol (or whole icon if transparent / no fgMask)
+  // 0. Smart auto-crop & optical centering (trims transparent margins and normalizes visible size)
+  const origTb = item.tileBounds ?? (autoCrop || outlineW > 0 ? computeTileBounds(item.src32, w, h) : undefined);
+  let effMinX = origTb ? origTb.minX : 0;
+  let effMinY = origTb ? origTb.minY : 0;
+  let effMaxX = origTb ? origTb.maxX : w - 1;
+  let effMaxY = origTb ? origTb.maxY : h - 1;
+
+  if (autoCrop && origTb) {
+    item.tileBounds = origTb;
+    const contentW = Math.max(1, origTb.maxX - origTb.minX + 1);
+    const contentH = Math.max(1, origTb.maxY - origTb.minY + 1);
+    if (contentW < w * 0.94 || contentH < h * 0.94 || origTb.minX > 4 || origTb.minY > 4) {
+      const targetMax = Math.min(w, h) * 0.88;
+      const fitScale = targetMax / Math.max(contentW, contentH);
+      const dw = contentW * fitScale;
+      const dh = contentH * fitScale;
+      const dx = (w - dw) / 2;
+      const dy = (h - dh) / 2;
+      ctxB.clearRect(0, 0, w, h);
+      ctxB.imageSmoothingEnabled = true;
+      ctxB.imageSmoothingQuality = 'high';
+      ctxB.drawImage(_fxCanvasA, origTb.minX, origTb.minY, contentW, contentH, dx, dy, dw, dh);
+      ctxA.clearRect(0, 0, w, h);
+      ctxA.drawImage(_fxCanvasB, 0, 0);
+      effMinX = dx;
+      effMinY = dy;
+      effMaxX = dx + dw - 1;
+      effMaxY = dy + dh - 1;
+    }
+  }
+
+  // 1. Scale inner symbol / tile and apply optional soft drop shadow
   const scaleFactor = symScale / 100;
   if (symScale !== 100 || shadowBlur > 0) {
     ctxB.clearRect(0, 0, w, h);
@@ -1386,13 +1419,12 @@ function applyGlobalIconEffects(item: IconItem, spec: PaletteSpec): void {
   if (outlineW > 0) {
     const oc = spec.outlineColor ?? [255, 255, 255];
     const strokeW = Math.max(1, outlineW * (Math.max(w, h) / 192));
-    const tb = item.tileBounds ?? { minX: 0, minY: 0, maxX: w - 1, maxY: h - 1 };
     const cx = w / 2;
     const cy = h / 2;
-    const rawBx = cx + (tb.minX - cx) * scaleFactor;
-    const rawBy = cy + (tb.minY - cy) * scaleFactor;
-    const rawBw = (tb.maxX - tb.minX + 1) * scaleFactor;
-    const rawBh = (tb.maxY - tb.minY + 1) * scaleFactor;
+    const rawBx = cx + (effMinX - cx) * scaleFactor;
+    const rawBy = cy + (effMinY - cy) * scaleFactor;
+    const rawBw = (effMaxX - effMinX + 1) * scaleFactor;
+    const rawBh = (effMaxY - effMinY + 1) * scaleFactor;
     const bx = Math.max(0, rawBx) + strokeW / 2;
     const by = Math.max(0, rawBy) + strokeW / 2;
     const bw = Math.max(4, Math.min(w, rawBw) - strokeW);
@@ -1567,23 +1599,77 @@ function canvasToBlob(
   return new Promise((resolve) => canvas.toBlob((b) => resolve(b), mime, quality));
 }
 
+function traceMaskForExport(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  mask: ExportShapeMask
+): void {
+  const s = Math.min(w, h);
+  ctx.beginPath();
+  if (mask === 'shape-circle') {
+    ctx.arc(w / 2, h / 2, s / 2, 0, Math.PI * 2);
+    ctx.closePath();
+    return;
+  }
+  if (mask === 'shape-squircle') {
+    const cx = w / 2;
+    const cy = h / 2;
+    const rx = w / 2;
+    const ry = h / 2;
+    const n = 4.2;
+    const steps = 96;
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      const cos = Math.cos(a);
+      const sin = Math.sin(a);
+      const x = cx + Math.sign(cos) * Math.pow(Math.abs(cos), 2 / n) * rx;
+      const y = cy + Math.sign(sin) * Math.pow(Math.abs(sin), 2 / n) * ry;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    return;
+  }
+  const r = mask === 'shape-square' ? s * 0.06 : s * 0.22;
+  ctx.moveTo(r, 0);
+  ctx.arcTo(w, 0, w, h, r);
+  ctx.arcTo(w, h, 0, h, r);
+  ctx.arcTo(0, h, 0, 0, r);
+  ctx.arcTo(0, 0, w, 0, r);
+  ctx.closePath();
+}
+
 export async function getExportData(
   item: IconItem,
-  targetSize = 0
+  targetSize = 0,
+  shapeMask: ExportShapeMask = 'none'
 ): Promise<{ fileName: string; mime: string; blob: Blob }> {
   let fmt = exportFormatFor(item.name);
   const rawSrc = item.excluded ? item.canvas : ensureRecoloredCanvas(item);
   let src = rawSrc;
-  if (targetSize > 0 && (rawSrc.width !== targetSize || rawSrc.height !== targetSize)) {
-    const resized = document.createElement('canvas');
-    resized.width = targetSize;
-    resized.height = targetSize;
-    const rc = resized.getContext('2d');
+  const needResize = targetSize > 0 && (rawSrc.width !== targetSize || rawSrc.height !== targetSize);
+  const needMask = shapeMask !== 'none' && !item.isMask;
+  if (needResize || needMask) {
+    const outW = needResize ? targetSize : rawSrc.width;
+    const outH = needResize ? targetSize : rawSrc.height;
+    const outC = document.createElement('canvas');
+    outC.width = outW;
+    outC.height = outH;
+    const rc = outC.getContext('2d');
     if (rc) {
       rc.imageSmoothingEnabled = true;
       rc.imageSmoothingQuality = 'high';
-      rc.drawImage(rawSrc, 0, 0, targetSize, targetSize);
-      src = resized;
+      if (needMask) {
+        rc.save();
+        traceMaskForExport(rc, outW, outH, shapeMask);
+        rc.clip();
+        rc.drawImage(rawSrc, 0, 0, outW, outH);
+        rc.restore();
+      } else {
+        rc.drawImage(rawSrc, 0, 0, outW, outH);
+      }
+      src = outC;
     }
   }
   let canvas = src;

@@ -4,8 +4,10 @@ import { BatchPhotoModal } from './components/BatchPhotoModal';
 import { CompareModal } from './components/CompareModal';
 import { DesktopPreviewModal } from './components/DesktopPreviewModal';
 import { Header } from './components/Header';
+import { IconGeneratorModal } from './components/IconGeneratorModal';
 import { IconGridPanel } from './components/IconGridPanel';
 import { LiquidGlassTabs } from './components/LiquidGlassTabs';
+import { PaletteCompareModal } from './components/PaletteCompareModal';
 import { PresetTransferModal } from './components/PresetTransferModal';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SidebarControls } from './components/SidebarControls';
@@ -65,6 +67,13 @@ import {
   sanitizeSavedPresetName,
   saveSavedPresets,
 } from './utils/contrastAndPresets';
+import {
+  dataUrlToBlob,
+  generateHarmonyPalette,
+  parseProjectBackup,
+  serializeProjectBackup,
+  type HarmonyKind,
+} from './utils/studioTools';
 import { applyUiThemeToDocument, resolveIsLightTheme } from './utils/themePresets';
 import { loadWallpaperBlob, saveWallpaperBlob } from './utils/wallpaperStore';
 import {
@@ -114,6 +123,8 @@ const DEFAULT_UI_PREFS: UiPrefs = {
     themeDesigner: '',
     wallpaperTarget: 'none',
     exportSize: 0,
+    exportShapeMask: 'none',
+    dynamicClockCalendar: true,
   },
   wallpaper: {
     enabled: true,
@@ -235,6 +246,7 @@ export function App() {
   const [outlineColorHex, setOutlineColorHex] = useState('#ffffff');
   const [shadowBlur, setShadowBlur] = useState(0);
   const [shadowOpacity, setShadowOpacity] = useState(35);
+  const [autoCrop, setAutoCrop] = useState(false);
 
   const [savedPresets, setSavedPresets] = useState<SavedUserPreset[]>(() => loadSavedPresets());
 
@@ -265,6 +277,7 @@ export function App() {
     outlineColorHex: string;
     shadowBlur: number;
     shadowOpacity: number;
+    autoCrop: boolean;
   }
 
   const [historyState, setHistoryState] = useState<{
@@ -299,6 +312,7 @@ export function App() {
         outlineColorHex: '#ffffff',
         shadowBlur: 0,
         shadowOpacity: 35,
+        autoCrop: false,
       },
     ],
     index: 0,
@@ -349,6 +363,8 @@ export function App() {
 
   const [batchPhotoOpen, setBatchPhotoOpen] = useState(false);
   const [desktopPreviewOpen, setDesktopPreviewOpen] = useState(false);
+  const [iconGeneratorOpen, setIconGeneratorOpen] = useState(false);
+  const [paletteCompareOpen, setPaletteCompareOpen] = useState(false);
   const [wallpaperMatchOpen, setWallpaperMatchOpen] = useState(false);
   const [presetTransferOpen, setPresetTransferOpen] = useState(false);
   const [batchPhotoImg, setBatchPhotoImg] = useState<HTMLImageElement | null>(null);
@@ -433,6 +449,7 @@ export function App() {
       outlineColorHex?: string;
       shadowBlur?: number;
       shadowOpacity?: number;
+      autoCrop?: boolean;
     }): PaletteSpec => ({
       dstBg: hexToRgb(overrides?.bgHex ?? bgHex),
       dstFg: hexToRgb(overrides?.fgHex ?? fgHex),
@@ -463,6 +480,7 @@ export function App() {
       outlineColor: hexToRgb(overrides?.outlineColorHex ?? outlineColorHex),
       shadowBlur: overrides?.shadowBlur ?? shadowBlur,
       shadowOpacity: overrides?.shadowOpacity ?? shadowOpacity,
+      autoCrop: overrides?.autoCrop ?? autoCrop,
     }),
     [
       bgHex,
@@ -492,6 +510,7 @@ export function App() {
       outlineColorHex,
       shadowBlur,
       shadowOpacity,
+      autoCrop,
     ]
   );
 
@@ -528,6 +547,7 @@ export function App() {
       outlineColorHex,
       shadowBlur,
       shadowOpacity,
+      autoCrop,
     };
     const key = JSON.stringify(snap);
     if (historyTimerRef.current !== null) {
@@ -577,6 +597,7 @@ export function App() {
     outlineColorHex,
     shadowBlur,
     shadowOpacity,
+    autoCrop,
   ]);
 
   const applySnapshot = useCallback((snap: EditorSnapshot) => {
@@ -611,6 +632,7 @@ export function App() {
     setOutlineColorHex(snap.outlineColorHex);
     setShadowBlur(snap.shadowBlur);
     setShadowOpacity(snap.shadowOpacity);
+    setAutoCrop(snap.autoCrop);
   }, []);
 
   const historyStateRef = useRef(historyState);
@@ -872,6 +894,7 @@ export function App() {
     setOutlineColorHex('#ffffff');
     setShadowBlur(0);
     setShadowOpacity(35);
+    setAutoCrop(false);
   };
 
   const handleSaveUserPreset = (rawName: string) => {
@@ -907,6 +930,7 @@ export function App() {
       outlineColor: normalizeHex(outlineColorHex) || outlineColorHex,
       shadowBlur,
       shadowOpacity,
+      autoCrop,
     };
     setSavedPresets((prev) => {
       const updated = [next, ...prev].slice(0, 30);
@@ -955,6 +979,7 @@ export function App() {
     setOutlineColorHex(nOutline);
     setShadowBlur(preset.shadowBlur ?? 0);
     setShadowOpacity(preset.shadowOpacity ?? 35);
+    setAutoCrop(Boolean(preset.autoCrop));
     setStatusText(`Применён пресет: ${preset.name}`);
   };
 
@@ -1333,7 +1358,8 @@ export function App() {
   const handleDownloadSingle = async (item: IconItem) => {
     ensureItemRecolored(item);
     const exportSize = uiPrefs.mtzExport.exportSize ?? 0;
-    const exp = await getExportData(item, exportSize);
+    const exportMask = uiPrefs.mtzExport.exportShapeMask ?? 'none';
+    const exp = await getExportData(item, exportSize, exportMask);
     await deliverFile(exp.fileName, exp.mime, exp.blob);
   };
 
@@ -1382,7 +1408,11 @@ export function App() {
         for (let i = 0; i < current.length; i++) {
           const item = current[i];
           try {
-            const exp = await getExportData(item, uiPrefs.mtzExport.exportSize ?? 0);
+            const exp = await getExportData(
+              item,
+              uiPrefs.mtzExport.exportSize ?? 0,
+              uiPrefs.mtzExport.exportShapeMask ?? 'none'
+            );
             const targetName = uniqueExportName(exp.fileName, usedNames);
             await saveBlobToNativeFolder(
               treeUri,
@@ -1418,7 +1448,11 @@ export function App() {
       for (let i = 0; i < current.length; i++) {
         const item = current[i];
         try {
-          const exp = await getExportData(item, uiPrefs.mtzExport.exportSize ?? 0);
+          const exp = await getExportData(
+            item,
+            uiPrefs.mtzExport.exportSize ?? 0,
+            uiPrefs.mtzExport.exportShapeMask ?? 'none'
+          );
           const targetName = uniqueExportName(exp.fileName, usedNames);
           await writeBlobToWebDirectory(
             webMtzDirHandleRef.current,
@@ -1445,15 +1479,21 @@ export function App() {
 
     // 3. Single-icon download directly; multiple icons pack into ONE ZIP so browsers/Share never drop files
     const exportSize = uiPrefs.mtzExport.exportSize ?? 0;
+    const exportMask = uiPrefs.mtzExport.exportShapeMask ?? 'none';
     if (current.length === 1) {
-      const exp = await getExportData(current[0], exportSize);
+      const exp = await getExportData(current[0], exportSize, exportMask);
       await deliverFile(exp.fileName, exp.mime, exp.blob);
       setStatusText(`Скачана иконка: ${exp.fileName}`);
       return;
     }
 
     setStatusText(`Упаковка всех иконок (${current.length}) в один архив...`);
-    const zipBlob = await buildZipArchive(current, (msg) => setStatusText(msg), exportSize);
+    const zipBlob = await buildZipArchive(
+      current,
+      (msg) => setStatusText(msg),
+      exportSize,
+      exportMask
+    );
     await deliverFile('recolored_icons.zip', 'application/zip', zipBlob);
     setStatusText(`Все иконки (${current.length}) сохранены одним архивом recolored_icons.zip`);
   };
@@ -1466,7 +1506,13 @@ export function App() {
     }
     ensureAllItemsRecolored(current);
     const exportSize = uiPrefs.mtzExport.exportSize ?? 0;
-    const blob = await buildZipArchive(current, (msg) => setStatusText(msg), exportSize);
+    const exportMask = uiPrefs.mtzExport.exportShapeMask ?? 'none';
+    const blob = await buildZipArchive(
+      current,
+      (msg) => setStatusText(msg),
+      exportSize,
+      exportMask
+    );
     await deliverFile('recolored_icons.zip', 'application/zip', blob);
     setStatusText(`ZIP готов (${current.length} иконок)`);
   };
@@ -1511,8 +1557,11 @@ export function App() {
           paletteSpec,
           iconShape: uiPrefs.shape,
           exportSize: uiPrefs.mtzExport.exportSize ?? 0,
+          exportShapeMask: uiPrefs.mtzExport.exportShapeMask ?? 'none',
+          dynamicClockCalendar: Boolean(uiPrefs.mtzExport.dynamicClockCalendar),
           bgHex,
           fgHex,
+          glowColorHex,
           onProgress: (msg) => setStatusText(msg),
         }
       );
@@ -1771,6 +1820,234 @@ export function App() {
     [selectedId]
   );
 
+  const handleGenerateHarmony = useCallback(
+    (kind: HarmonyKind) => {
+      const generated = generateHarmonyPalette(glowColorHex || bgHex, kind);
+      handleApplyPreset(generated, false);
+      setStatusText(`Сгенерирована гармония: ${generated.label}`);
+    },
+    [glowColorHex, bgHex]
+  );
+
+  const handleAddGeneratedIcons = useCallback(
+    async (generated: Array<{ name: string; blob: Blob }>) => {
+      if (!generated.length) return;
+      const nextList = [...itemsRef.current];
+      const spec = buildSpec();
+      latestSpecRef.current = spec;
+      let added = 0;
+      for (const g of generated) {
+        try {
+          const entry = await createIconItemFromBlob(g.name, g.blob);
+          recolorItemPixels(entry, spec, true);
+          const idx = nextList.findIndex((x) => x.name === entry.name);
+          if (idx >= 0) nextList[idx] = entry;
+          else nextList.push(entry);
+          added++;
+        } catch {
+          // Skip invalid entry
+        }
+      }
+      setItems(nextList);
+      setRenderSeq((s) => s + 1);
+      setStatusText(`Создано и добавлено иконок: ${added}`);
+    },
+    [buildSpec]
+  );
+
+  const handleExportProjectBackup = useCallback(async () => {
+    try {
+      setStatusText('Сборка файла проекта...');
+      const json = serializeProjectBackup(
+        itemsRef.current,
+        {
+          bg: normalizeHex(bgHex) || bgHex,
+          fg: normalizeHex(fgHex) || fgHex,
+          mode,
+          polarity,
+          shadow,
+          glow: {
+            enabled: glowEnabled,
+            color: normalizeHex(glowColorHex) || glowColorHex,
+            position: glowPosition,
+            intensity: glowIntensity,
+            radius: glowRadius,
+            symbolGlow,
+            rimGlow,
+            useSecondColor: glowUseSecondColor,
+            secondColor: normalizeHex(glowSecondColorHex) || glowSecondColorHex,
+            softness: glowSoftness,
+            centerFill: glowCenterFill,
+            offsetX: glowOffsetX,
+            offsetY: glowOffsetY,
+            rimThickness: glowRimThickness,
+            coreBoost: glowCoreBoost,
+            blend: glowBlend,
+          },
+          symbolScale,
+          outlineWidth,
+          outlineColor: normalizeHex(outlineColorHex) || outlineColorHex,
+          shadowBlur,
+          shadowOpacity,
+          autoCrop,
+        },
+        uiPrefs,
+        savedPresets
+      );
+      const blob = new Blob([json], { type: 'application/json' });
+      await deliverFile('icon_palette_project.ipsproj.json', 'application/json', blob);
+      setStatusText(`Проект сохранён (${itemsRef.current.length} иконок)`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatusText(`Ошибка сохранения проекта: ${msg}`);
+    }
+  }, [
+    bgHex,
+    fgHex,
+    mode,
+    polarity,
+    shadow,
+    glowEnabled,
+    glowColorHex,
+    glowPosition,
+    glowIntensity,
+    glowRadius,
+    symbolGlow,
+    rimGlow,
+    glowUseSecondColor,
+    glowSecondColorHex,
+    glowSoftness,
+    glowCenterFill,
+    glowOffsetX,
+    glowOffsetY,
+    glowRimThickness,
+    glowCoreBoost,
+    glowBlend,
+    symbolScale,
+    outlineWidth,
+    outlineColorHex,
+    shadowBlur,
+    shadowOpacity,
+    autoCrop,
+    uiPrefs,
+    savedPresets,
+  ]);
+
+  const handleImportProjectBackup = useCallback(
+    async (file: File) => {
+      try {
+        setStatusText('Загрузка проекта...');
+        const text = await file.text();
+        const backup = parseProjectBackup(text);
+        const p = backup.palette;
+
+        setBgHex(normalizeHex(p.bg) || p.bg);
+        setBgText(normalizeHex(p.bg) || p.bg);
+        setFgHex(normalizeHex(p.fg) || p.fg);
+        setFgText(normalizeHex(p.fg) || p.fg);
+        setMode(p.mode);
+        setPolarity(p.polarity);
+        setShadow(p.shadow);
+        setGlowEnabled(p.glow.enabled);
+        setGlowColorHex(normalizeHex(p.glow.color) || p.glow.color);
+        setGlowColorText(normalizeHex(p.glow.color) || p.glow.color);
+        setGlowPosition(p.glow.position);
+        setGlowIntensity(p.glow.intensity);
+        setGlowRadius(p.glow.radius);
+        setSymbolGlow(p.glow.symbolGlow);
+        setRimGlow(p.glow.rimGlow);
+        setGlowUseSecondColor(p.glow.useSecondColor);
+        setGlowSecondColorHex(normalizeHex(p.glow.secondColor) || p.glow.secondColor);
+        setGlowSecondColorText(normalizeHex(p.glow.secondColor) || p.glow.secondColor);
+        setGlowSoftness(p.glow.softness);
+        setGlowCenterFill(p.glow.centerFill);
+        setGlowOffsetX(p.glow.offsetX);
+        setGlowOffsetY(p.glow.offsetY);
+        setGlowRimThickness(p.glow.rimThickness);
+        setGlowCoreBoost(p.glow.coreBoost);
+        setGlowBlend(p.glow.blend);
+        setSymbolScale(p.symbolScale ?? 100);
+        setOutlineWidth(p.outlineWidth ?? 0);
+        setOutlineColorHex(normalizeHex(p.outlineColor || '#ffffff') || '#ffffff');
+        setShadowBlur(p.shadowBlur ?? 0);
+        setShadowOpacity(p.shadowOpacity ?? 35);
+        setAutoCrop(Boolean(p.autoCrop));
+
+        if (backup.savedPresets.length) {
+          setSavedPresets(backup.savedPresets);
+          saveSavedPresets(backup.savedPresets);
+        }
+
+        if (backup.uiPrefs.shape || backup.uiPrefs.mtzExport) {
+          setUiPrefs((prev) => ({
+            ...prev,
+            shape: backup.uiPrefs.shape ?? prev.shape,
+            compact: backup.uiPrefs.compact ?? prev.compact,
+            mtzExport: backup.uiPrefs.mtzExport
+              ? { ...prev.mtzExport, ...backup.uiPrefs.mtzExport }
+              : prev.mtzExport,
+          }));
+        }
+
+        const restoredItems: IconItem[] = [];
+        const spec = buildSpec({
+          bgHex: p.bg,
+          fgHex: p.fg,
+          mode: p.mode,
+          polarity: p.polarity,
+          shadow: p.shadow,
+          glowEnabled: p.glow.enabled,
+          glowColorHex: p.glow.color,
+          glowPosition: p.glow.position,
+          glowIntensity: p.glow.intensity,
+          glowRadius: p.glow.radius,
+          symbolGlow: p.glow.symbolGlow,
+          rimGlow: p.glow.rimGlow,
+          glowUseSecondColor: p.glow.useSecondColor,
+          glowSecondColorHex: p.glow.secondColor,
+          glowSoftness: p.glow.softness,
+          glowCenterFill: p.glow.centerFill,
+          glowOffsetX: p.glow.offsetX,
+          glowOffsetY: p.glow.offsetY,
+          glowRimThickness: p.glow.rimThickness,
+          glowCoreBoost: p.glow.coreBoost,
+          glowBlend: p.glow.blend,
+          symbolScale: p.symbolScale ?? 100,
+          outlineWidth: p.outlineWidth ?? 0,
+          outlineColorHex: p.outlineColor || '#ffffff',
+          shadowBlur: p.shadowBlur ?? 0,
+          shadowOpacity: p.shadowOpacity ?? 35,
+          autoCrop: Boolean(p.autoCrop),
+        });
+        latestSpecRef.current = spec;
+        setAppliedSpecKey(makePaletteSpecKey(spec));
+
+        for (const rec of backup.icons) {
+          try {
+            const blob = dataUrlToBlob(rec.dataUrl);
+            const item = await createIconItemFromBlob(rec.name, blob, rec.zipPath || null);
+            item.excluded = Boolean(rec.excluded);
+            item.customColorApplied = Boolean(rec.customColorApplied);
+            recolorItemPixels(item, spec, true);
+            restoredItems.push(item);
+          } catch {
+            // Skip corrupted icon record
+          }
+        }
+
+        setItems(restoredItems);
+        setSelectedId(null);
+        setRenderSeq((s) => s + 1);
+        setActiveTab('studio');
+        setStatusText(`Проект восстановлен: ${restoredItems.length} иконок`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setStatusText(`Ошибка импорта проекта: ${msg}`);
+      }
+    },
+    [buildSpec]
+  );
+
   const handlePickBatchPhoto = useCallback((file: File) => {
     const nextUrl = URL.createObjectURL(file);
     const img = new Image();
@@ -1947,6 +2224,8 @@ export function App() {
           excludedCount={items.filter((x) => x.excluded).length}
           statusText={statusText}
           onOpenDesktopPreview={() => setDesktopPreviewOpen(true)}
+          onExportProjectBackup={handleExportProjectBackup}
+          onImportProjectBackup={handleImportProjectBackup}
         />
       ) : (
         <main>
@@ -2045,6 +2324,10 @@ export function App() {
             onSaveUserPreset={handleSaveUserPreset}
             onApplyUserPreset={handleApplyUserPreset}
             onDeleteUserPreset={handleDeleteUserPreset}
+            autoCrop={autoCrop}
+            onAutoCropChange={setAutoCrop}
+            onGenerateHarmony={handleGenerateHarmony}
+            onOpenPaletteCompare={() => setPaletteCompareOpen(true)}
           />
 
           <IconGridPanel
@@ -2076,6 +2359,7 @@ export function App() {
               setBatchPhotoOpen(true);
             }}
             onOpenDesktopPreview={() => setDesktopPreviewOpen(true)}
+            onOpenIconGenerator={() => setIconGeneratorOpen(true)}
             onBulkRecolor={handleBulkRecolor}
             onBulkSetExcluded={handleBulkSetExcluded}
             onBulkReset={handleBulkReset}
@@ -2106,6 +2390,29 @@ export function App() {
         bgHex={bgHex}
         fgHex={fgHex}
         onClose={() => setDesktopPreviewOpen(false)}
+      />
+
+      <IconGeneratorModal
+        open={iconGeneratorOpen}
+        shape={uiPrefs.shape}
+        liveSpec={liveSpec}
+        onAddGenerated={handleAddGeneratedIcons}
+        onClose={() => setIconGeneratorOpen(false)}
+      />
+
+      <PaletteCompareModal
+        open={paletteCompareOpen}
+        previewItem={previewItem}
+        shape={uiPrefs.shape}
+        currentSpec={liveSpec}
+        currentBgHex={bgHex}
+        currentFgHex={fgHex}
+        currentGlowHex={glowColorHex}
+        onApplyPalette={(preset) => {
+          handleApplyPreset(preset, false);
+          setStatusText(`Применена палитра: ${preset.label}`);
+        }}
+        onClose={() => setPaletteCompareOpen(false)}
       />
 
       <BatchPhotoModal

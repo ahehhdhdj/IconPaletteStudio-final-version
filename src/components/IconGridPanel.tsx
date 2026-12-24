@@ -174,6 +174,7 @@ interface IconGridPanelProps {
   onOpenCompare: (id: string) => void;
   onOpenBatchPhoto: () => void;
   onOpenDesktopPreview: () => void;
+  onOpenIconGenerator: () => void;
   onBulkRecolor: (ids: string[]) => void;
   onBulkSetExcluded: (ids: string[], excluded: boolean) => void;
   onBulkReset: (ids: string[]) => void;
@@ -196,6 +197,7 @@ export const IconGridPanel: React.FC<IconGridPanelProps> = ({
   onOpenCompare,
   onOpenBatchPhoto,
   onOpenDesktopPreview,
+  onOpenIconGenerator,
   onBulkRecolor,
   onBulkSetExcluded,
   onBulkReset,
@@ -361,6 +363,13 @@ export const IconGridPanel: React.FC<IconGridPanelProps> = ({
             flexWrap: 'wrap',
           }}
         >
+          <button
+            type="button"
+            className="ui-pill"
+            onClick={onOpenIconGenerator}
+          >
+            + Создать
+          </button>
           <button
             type="button"
             className="ui-pill"

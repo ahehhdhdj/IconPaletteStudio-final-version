@@ -53,6 +53,12 @@ export interface WallpaperPrefs {
 export type MtzWallpaperTarget = 'none' | 'both' | 'home' | 'lock';
 export type MtzGlobalThemeMode = 'off' | 'layers' | 'full';
 export type ExportSize = 0 | 192 | 256 | 512;
+export type ExportShapeMask =
+  | 'none'
+  | 'shape-rounded'
+  | 'shape-circle'
+  | 'shape-square'
+  | 'shape-squircle';
 
 export interface MtzExportPrefs {
   folderName: string;
@@ -66,6 +72,8 @@ export interface MtzExportPrefs {
   themeDesigner?: string;
   wallpaperTarget?: MtzWallpaperTarget;
   exportSize?: ExportSize; // 0 = оригинал, 192/256/512 px
+  exportShapeMask?: ExportShapeMask; // Маска формы при экспорте PNG/ZIP/MTZ
+  dynamicClockCalendar?: boolean; // Динамические часы и календарь в MTZ (fancy_icons)
 }
 
 export interface UiPrefs {
@@ -123,6 +131,7 @@ export interface PaletteSpec {
   outlineColor?: [number, number, number];
   shadowBlur?: number; // 0..18 px, default 0
   shadowOpacity?: number; // 0..80 %, default 35
+  autoCrop?: boolean; // Авто-обрезка прозрачных полей и оптическое центрирование
 }
 
 export interface IconItem {
@@ -190,6 +199,7 @@ export interface SavedUserPreset {
   outlineColor?: string;
   shadowBlur?: number;
   shadowOpacity?: number;
+  autoCrop?: boolean;
 }
 
 export interface PendingImageTask {

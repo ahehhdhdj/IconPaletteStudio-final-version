@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import type {
+  ExportShapeMask,
   IconItem,
   IconShape,
   MtzGlobalThemeMode,
@@ -17,6 +18,7 @@ import {
   uniqueExportName,
 } from './recolorEngine';
 import { generateMtzPreviewCoverBytes } from './contrastAndPresets';
+import { buildDynamicMtzFancyEntries } from './studioTools';
 
 export function normalizeZipPath(p: string): string {
   return String(p || '').replace(/^\\+/, '').replace(/^\/+/, '');
@@ -387,12 +389,13 @@ export async function extractImagesFromFileList(
 export async function buildZipArchive(
   items: IconItem[],
   onProgress?: (message: string) => void,
-  targetSize = 0
+  targetSize = 0,
+  shapeMask: ExportShapeMask = 'none'
 ): Promise<Blob> {
   const zip = new JSZip();
   const usedNames = new Set<string>();
   for (let i = 0; i < items.length; i++) {
-    const exp = await getExportData(items[i], targetSize);
+    const exp = await getExportData(items[i], targetSize, shapeMask);
     zip.file(uniqueExportName(exp.fileName, usedNames), exp.blob);
     if ((i + 1) % 8 === 0 || i === items.length - 1) {
       onProgress?.(`Упаковка ZIP: ${i + 1} / ${items.length}...`);
@@ -415,8 +418,11 @@ export interface MtzBuildOptions {
   paletteSpec?: PaletteSpec;
   iconShape?: IconShape;
   exportSize?: number;
+  exportShapeMask?: ExportShapeMask;
+  dynamicClockCalendar?: boolean;
   bgHex?: string;
   fgHex?: string;
+  glowColorHex?: string;
   onProgress?: (message: string) => void;
 }
 
@@ -717,9 +723,10 @@ export async function buildMtzArchive(
 
   const onProgress = options?.onProgress;
   const exportSize = options?.exportSize ?? 0;
+  const exportShapeMask: ExportShapeMask = options?.exportShapeMask ?? 'none';
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const exp = await getExportData(item, exportSize);
+    const exp = await getExportData(item, exportSize, exportShapeMask);
     const bytes = new Uint8Array(await exp.blob.arrayBuffer());
     const cleanPath = normalizeZipPath(item.zipPath || `res/drawable-xxhdpi/${item.name}`);
     recoloredByPath.set(cleanPath.toLowerCase(), bytes);
@@ -808,6 +815,24 @@ export async function buildMtzArchive(
       innerZip.file('res/drawable-xxhdpi/icon_border.png', globalLayers.borderBytes);
       if (globalLayers.transformConfigXml) {
         innerZip.file('transform_config.xml', globalLayers.transformConfigXml);
+      }
+    }
+
+    if (options?.dynamicClockCalendar) {
+      try {
+        onProgress?.('Генерация динамических часов и календаря...');
+        await yieldToUi();
+        const fancyEntries = await buildDynamicMtzFancyEntries({
+          bgHex: options.bgHex || '#111521',
+          fgHex: options.fgHex || '#f2f5fc',
+          glowColorHex: options.glowColorHex,
+          shape: options.iconShape ?? 'shape-rounded',
+        });
+        for (const entry of fancyEntries) {
+          innerZip.file(entry.path, entry.data);
+        }
+      } catch {
+        // Non-fatal: continue building MTZ archive
       }
     }
 

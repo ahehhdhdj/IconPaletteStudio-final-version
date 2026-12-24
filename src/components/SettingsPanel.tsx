@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import type {
   DayThemePresetId,
+  ExportShapeMask,
   ExportSize,
   IconShape,
   MtzGlobalThemeMode,
@@ -40,6 +41,8 @@ interface SettingsPanelProps {
   excludedCount?: number;
   statusText: string;
   onOpenDesktopPreview?: () => void;
+  onExportProjectBackup?: () => void;
+  onImportProjectBackup?: (file: File) => void;
 }
 
 const NIGHT_KEYS: NightThemePresetId[] = [
@@ -91,9 +94,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   excludedCount = 0,
   statusText,
   onOpenDesktopPreview,
+  onExportProjectBackup,
+  onImportProjectBackup,
 }) => {
   const wallpaperInputRef = useRef<HTMLInputElement>(null);
   const mtzWallpaperInputRef = useRef<HTMLInputElement>(null);
+  const projectImportInputRef = useRef<HTMLInputElement>(null);
 
   const nativeAndroid = isNativeAndroid();
   const webDirSupported = supportsWebDirectorySavePicker();
@@ -363,6 +369,72 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </div>
               <div className="sub" style={{ marginTop: 4 }}>
                 Применяется при сохранении MTZ, ZIP и всех PNG. Для Xiaomi оптимально 192 px или 256 px.
+              </div>
+            </div>
+
+            <div className="color-box">
+              <div className="color-top">
+                <span>Маска формы при экспорте</span>
+              </div>
+              <div
+                className="harmony-strip"
+                role="group"
+                aria-label="Маска формы при экспорте"
+                style={{ marginBottom: 4 }}
+              >
+                {(
+                  [
+                    { id: 'none' as ExportShapeMask, label: 'Нет' },
+                    { id: 'shape-rounded' as ExportShapeMask, label: 'Скругл.' },
+                    { id: 'shape-squircle' as ExportShapeMask, label: 'Squircle' },
+                    { id: 'shape-circle' as ExportShapeMask, label: 'Круг' },
+                    { id: 'shape-square' as ExportShapeMask, label: 'Квадрат' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`ui-pill${(mtzExport.exportShapeMask ?? 'none') === opt.id ? ' active' : ''}`}
+                    onClick={() =>
+                      onUpdateUiPrefs({
+                        mtzExport: {
+                          ...mtzExport,
+                          exportShapeMask: opt.id,
+                        },
+                      })
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <div className="sub" style={{ marginTop: 4 }}>
+                Обрезает PNG в архивах ZIP и MTZ по выбранному силуэту (включая фирменный суперэллипс Xiaomi/HyperOS).
+              </div>
+            </div>
+
+            <div className="color-box">
+              <div className="color-top" style={{ marginBottom: 0 }}>
+                <div>
+                  <span>Динамические часы и календарь</span>
+                  <div className="sub" style={{ marginTop: 2 }}>
+                    Встраивает шаблоны fancy_icons со стрелками часов и живым числом дня в вашей палитре
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`ui-pill${mtzExport.dynamicClockCalendar ? ' active' : ''}`}
+                  onClick={() =>
+                    onUpdateUiPrefs({
+                      mtzExport: {
+                        ...mtzExport,
+                        dynamicClockCalendar: !mtzExport.dynamicClockCalendar,
+                      },
+                    })
+                  }
+                >
+                  {mtzExport.dynamicClockCalendar ? 'Вкл' : 'Выкл'}
+                </button>
               </div>
             </div>
 
@@ -967,6 +1039,47 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   {opt.label}
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div className="color-box" style={{ marginTop: 12, marginBottom: 0 }}>
+            <div className="color-top" style={{ marginBottom: 6 }}>
+              <span>Полный бэкап проекта</span>
+            </div>
+            <div className="sub" style={{ marginTop: 0, marginBottom: 10 }}>
+              Сохраняет все загруженные иконки, исключения, палитру, эффекты, пресеты и настройки MTZ в один файл <code>.ipsproj.json</code>.
+            </div>
+            <div className="btn-row">
+              <button
+                type="button"
+                className="primary"
+                onClick={onExportProjectBackup}
+              >
+                Сохранить проект
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (projectImportInputRef.current) {
+                    projectImportInputRef.current.value = '';
+                    projectImportInputRef.current.click();
+                  }
+                }}
+              >
+                Открыть проект
+              </button>
+              <input
+                ref={projectImportInputRef}
+                type="file"
+                accept=".json,application/json"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file && onImportProjectBackup) {
+                    onImportProjectBackup(file);
+                  }
+                }}
+              />
             </div>
           </div>
         </div>
