@@ -342,11 +342,11 @@ export function applyUiThemeToDocument(
     '--glass-track',
     hasActiveWallpaper
       ? isLight
-        ? 'rgba(248, 250, 252, 0.62)'
-        : 'rgba(22, 22, 26, 0.54)'
+        ? 'rgba(248, 250, 252, 0.68)'
+        : 'rgba(18, 18, 22, 0.64)'
       : isLight
-        ? 'rgba(245, 247, 250, 0.76)'
-        : 'rgba(30, 30, 34, 0.62)'
+        ? 'rgba(245, 247, 250, 0.82)'
+        : 'rgba(22, 22, 26, 0.76)'
   );
   rootStyle.setProperty(
     '--glass-btn',

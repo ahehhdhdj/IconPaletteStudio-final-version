@@ -52,7 +52,17 @@ export function installLiquidDynamics(enabled: boolean): () => void {
   }
 
   let active: ActiveDrag | null = null;
+  let moveRafId: number | null = null;
+  let pendingX = 0;
+  let pendingY = 0;
   const reboundTimers = new WeakMap<HTMLElement, number>();
+
+  const cancelMoveRaf = () => {
+    if (moveRafId !== null) {
+      window.cancelAnimationFrame(moveRafId);
+      moveRafId = null;
+    }
+  };
 
   const resetElement = (el: HTMLElement, withRebound: boolean) => {
     el.classList.remove('is-liquid-pressed');
@@ -81,6 +91,39 @@ export function installLiquidDynamics(enabled: boolean): () => void {
     el.style.setProperty('--lq-gy', `${gy.toFixed(1)}%`);
   };
 
+  const flushPointerFrame = () => {
+    moveRafId = null;
+    if (!active) return;
+    const { el, startX, startY, rect } = active;
+    const dx = pendingX - startX;
+    const dy = pendingY - startY;
+
+    const isTrack =
+      el.classList.contains('segmented-control') ||
+      el.classList.contains('batch-mode-grid') ||
+      el.classList.contains('wp-match-filter-bar') ||
+      el.classList.contains('transfer-tabs');
+    const isLargeCard = el.classList.contains('icon-card') || rect.width > 240;
+    const maxShift = isTrack ? 12 : isLargeCard ? 10 : 18;
+
+    const tx = rubber(dx, maxShift);
+    const ty = rubber(dy, maxShift * 0.9);
+
+    const stretchLimit = isTrack ? 0.1 : isLargeCard ? 0.08 : 0.24;
+    const normX = Math.min(1, Math.abs(dx) / 68);
+    const normY = Math.min(1, Math.abs(dy) / 68);
+    const base = isTrack ? 1.03 : isLargeCard ? 1.03 : 1.09;
+
+    const sx = base + normX * stretchLimit - normY * (stretchLimit * 0.42);
+    const sy = base + normY * stretchLimit - normX * (stretchLimit * 0.42);
+
+    el.style.setProperty('--lq-tx', `${tx.toFixed(2)}px`);
+    el.style.setProperty('--lq-ty', `${ty.toFixed(2)}px`);
+    el.style.setProperty('--lq-sx', sx.toFixed(3));
+    el.style.setProperty('--lq-sy', sy.toFixed(3));
+    updateHotspot(el, pendingX, pendingY, rect);
+  };
+
   const onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     const rawTarget = e.target as HTMLElement | null;
@@ -91,6 +134,7 @@ export function installLiquidDynamics(enabled: boolean): () => void {
     if ((el as HTMLButtonElement).disabled) return;
 
     if (active && active.el !== el) {
+      cancelMoveRaf();
       resetElement(active.el, false);
       active = null;
     }
@@ -132,39 +176,16 @@ export function installLiquidDynamics(enabled: boolean): () => void {
 
   const onPointerMove = (e: PointerEvent) => {
     if (!active || active.pointerId !== e.pointerId) return;
-    const { el, startX, startY, rect } = active;
-    const dx = e.clientX - startX;
-    const dy = e.clientY - startY;
-
-    const isTrack =
-      el.classList.contains('segmented-control') ||
-      el.classList.contains('batch-mode-grid') ||
-      el.classList.contains('wp-match-filter-bar') ||
-      el.classList.contains('transfer-tabs');
-    const isLargeCard = el.classList.contains('icon-card') || rect.width > 240;
-    const maxShift = isTrack ? 12 : isLargeCard ? 10 : 18;
-
-    const tx = rubber(dx, maxShift);
-    const ty = rubber(dy, maxShift * 0.9);
-
-    const stretchLimit = isTrack ? 0.1 : isLargeCard ? 0.08 : 0.24;
-    const normX = Math.min(1, Math.abs(dx) / 68);
-    const normY = Math.min(1, Math.abs(dy) / 68);
-    const base = isTrack ? 1.03 : isLargeCard ? 1.03 : 1.09;
-
-    // Pull stretches along the drag axis and compresses gently perpendicular to it
-    const sx = base + normX * stretchLimit - normY * (stretchLimit * 0.42);
-    const sy = base + normY * stretchLimit - normX * (stretchLimit * 0.42);
-
-    el.style.setProperty('--lq-tx', `${tx.toFixed(2)}px`);
-    el.style.setProperty('--lq-ty', `${ty.toFixed(2)}px`);
-    el.style.setProperty('--lq-sx', sx.toFixed(3));
-    el.style.setProperty('--lq-sy', sy.toFixed(3));
-    updateHotspot(el, e.clientX, e.clientY, rect);
+    pendingX = e.clientX;
+    pendingY = e.clientY;
+    if (moveRafId === null) {
+      moveRafId = window.requestAnimationFrame(flushPointerFrame);
+    }
   };
 
   const releaseActive = (e: PointerEvent) => {
     if (!active || active.pointerId !== e.pointerId) return;
+    cancelMoveRaf();
     const el = active.el;
     active = null;
     try {
@@ -178,6 +199,7 @@ export function installLiquidDynamics(enabled: boolean): () => void {
   };
 
   const onWindowBlur = () => {
+    cancelMoveRaf();
     if (active) {
       resetElement(active.el, false);
       active = null;
@@ -191,6 +213,7 @@ export function installLiquidDynamics(enabled: boolean): () => void {
   window.addEventListener('blur', onWindowBlur);
 
   return () => {
+    cancelMoveRaf();
     if (active) {
       resetElement(active.el, false);
       active = null;

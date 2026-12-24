@@ -85,6 +85,7 @@ body {
   background: #05070c;
   opacity: var(--wp-dim);
   pointer-events: none;
+  transform: translateZ(0);
   transition: opacity 0.16s ease;
 }
 
@@ -98,8 +99,8 @@ body.has-wallpaper header,
 body.has-wallpaper .liquid-tabs,
 body.has-wallpaper .workspace-tabs,
 body.has-wallpaper .modal-box {
-  backdrop-filter: blur(34px) saturate(195%);
-  -webkit-backdrop-filter: blur(34px) saturate(195%);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
 }
 
 body.ui-compact .card {
@@ -122,8 +123,9 @@ header {
   padding: calc(18px + env(safe-area-inset-top)) calc(22px + env(safe-area-inset-right)) 14px calc(22px + env(safe-area-inset-left));
   border-bottom: none;
   background: var(--header-bg);
-  backdrop-filter: blur(28px) saturate(185%);
-  -webkit-backdrop-filter: blur(28px) saturate(185%);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  transform: translateZ(0);
   position: sticky;
   top: 0;
   z-index: 20;
@@ -193,8 +195,8 @@ button,
   align-items: center;
   gap: 6px;
   white-space: nowrap;
-  backdrop-filter: blur(20px) saturate(175%);
-  -webkit-backdrop-filter: blur(20px) saturate(175%);
+  backdrop-filter: blur(14px) saturate(170%);
+  -webkit-backdrop-filter: blur(14px) saturate(170%);
   box-shadow: inset 0 1px 0 var(--glass-rim),
     inset 0 -0.5px 0 rgba(0, 0, 0, 0.18),
     0 0 0 0.5px var(--glass-edge);
@@ -322,8 +324,9 @@ select {
   padding: 20px;
   min-width: 0;
   max-width: 100%;
-  backdrop-filter: blur(34px) saturate(190%);
-  -webkit-backdrop-filter: blur(34px) saturate(190%);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  contain: layout style;
   box-shadow: var(--glass-shadow);
 }
 
@@ -529,6 +532,8 @@ body.ui-light .swatch {
   text-align: center;
   cursor: pointer;
   box-shadow: none;
+  content-visibility: auto;
+  contain-intrinsic-size: 132px;
   animation: cardFadeIn 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
   transition: transform 0.2s cubic-bezier(0.22, 1.32, 0.36, 1),
     border-color 0.18s ease,
@@ -681,8 +686,8 @@ body.ui-light .icon-card {
 
 .modal-box {
   background: color-mix(in srgb, var(--panel-solid) 84%, transparent);
-  backdrop-filter: blur(38px) saturate(195%);
-  -webkit-backdrop-filter: blur(38px) saturate(195%);
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
   border: 0.5px solid var(--glass-rim);
   border-radius: 30px;
   padding: 22px;
@@ -1287,21 +1292,12 @@ body.ui-light .ui-pill.active {
   transform: scale(1.12);
 }
 
-/* Hidden SVG displacement definitions */
-.liquid-svg-defs {
-  position: absolute;
-  width: 0;
-  height: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-
 /* Workspace tabs container (top meta row + inline classic tabs, floating bottom dock in Liquid mode) */
 .workspace-tabs-wrap {
   max-width: 1320px;
   width: 100%;
   margin: 0 auto;
-  padding: 14px calc(22px + env(safe-area-inset-right)) 4px calc(22px + env(safe-area-inset-left));
+  padding: 12px calc(22px + env(safe-area-inset-right)) 4px calc(22px + env(safe-area-inset-left));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1311,7 +1307,7 @@ body.ui-light .ui-pill.active {
 
 body.ui-liquid .workspace-tabs-wrap {
   justify-content: flex-end;
-  padding-top: 8px;
+  padding-top: 6px;
   padding-bottom: 0;
 }
 
@@ -1325,12 +1321,12 @@ body.ui-liquid .workspace-tabs-wrap {
   z-index: 40;
   background: var(--glass-track);
   border: none;
-  backdrop-filter: blur(22px) saturate(195%);
-  -webkit-backdrop-filter: blur(22px) saturate(195%);
+  backdrop-filter: blur(22px) saturate(200%);
+  -webkit-backdrop-filter: blur(22px) saturate(200%);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 18px 42px -12px rgba(0, 0, 0, 0.68),
-    0 4px 14px rgba(0, 0, 0, 0.36);
+    0 18px 42px -10px rgba(0, 0, 0, 0.72),
+    0 4px 14px rgba(0, 0, 0, 0.42);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -1338,7 +1334,7 @@ body.ui-liquid .workspace-tabs-wrap {
   isolation: isolate;
 }
 
-/* Diagonal Fresnel specular rim around the outer glass capsule (matching video) */
+/* Diagonal Fresnel specular rim around the outer glass capsule */
 body.ui-liquid .liquid-tabs::before {
   content: '';
   position: absolute;
@@ -1349,11 +1345,11 @@ body.ui-liquid .liquid-tabs::before {
   z-index: 1;
   background: linear-gradient(
     138deg,
-    rgba(255, 255, 255, 0.52) 0%,
-    rgba(255, 255, 255, 0.16) 24%,
-    rgba(255, 255, 255, 0.03) 50%,
-    rgba(255, 255, 255, 0.15) 76%,
-    rgba(255, 255, 255, 0.42) 100%
+    rgba(255, 255, 255, 0.46) 0%,
+    rgba(255, 255, 255, 0.14) 24%,
+    rgba(255, 255, 255, 0.04) 52%,
+    rgba(255, 255, 255, 0.14) 78%,
+    rgba(255, 255, 255, 0.34) 100%
   );
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
@@ -1362,7 +1358,7 @@ body.ui-liquid .liquid-tabs::before {
 
 body.ui-light.ui-liquid .liquid-tabs {
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
     0 16px 36px -14px rgba(17, 24, 39, 0.24),
     0 3px 10px rgba(17, 24, 39, 0.08);
 }
@@ -1371,47 +1367,45 @@ body.ui-light.ui-liquid .liquid-tabs::before {
   background: linear-gradient(
     138deg,
     rgba(255, 255, 255, 0.98) 0%,
-    rgba(255, 255, 255, 0.4) 30%,
+    rgba(255, 255, 255, 0.42) 30%,
     rgba(17, 24, 39, 0.08) 54%,
-    rgba(255, 255, 255, 0.45) 78%,
+    rgba(255, 255, 255, 0.48) 78%,
     rgba(255, 255, 255, 0.94) 100%
   );
 }
 
-/* Base row of real interactive buttons */
+/* Base row of real interactive buttons sitting cleanly ON TOP of the pill lens */
 .liquid-tabs-base-row {
   position: relative;
-  z-index: 3;
+  z-index: 4;
   display: flex;
   align-items: stretch;
   width: 100%;
   padding: 4px;
 }
 
-/* Resting pill inside capsule track / Lifted protruding optical droplet when pressed or dragging */
+/* Single GPU-locked pill indicator / crystal droplet — pure transform, zero tearing! */
 .liquid-tab-thumb {
   position: absolute;
   top: 4px;
   bottom: 4px;
+  left: 0;
   border-radius: 9999px;
   pointer-events: none;
   z-index: 2;
   opacity: 0;
-  overflow: hidden;
+  transform-origin: center center;
   background: rgba(255, 255, 255, 0.14);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    0 2px 10px rgba(0, 0, 0, 0.28);
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 2px 8px rgba(0, 0, 0, 0.28);
   transition:
-    left 0.34s cubic-bezier(0.22, 1.3, 0.36, 1),
-    width 0.3s cubic-bezier(0.22, 1.24, 0.36, 1),
-    top 0.26s cubic-bezier(0.22, 1.42, 0.36, 1),
-    bottom 0.26s cubic-bezier(0.22, 1.42, 0.36, 1),
+    transform 0.34s cubic-bezier(0.22, 1.28, 0.36, 1),
+    width 0.3s cubic-bezier(0.22, 1.22, 0.36, 1),
     background-color 0.2s ease,
     box-shadow 0.22s ease,
-    opacity 0.16s ease,
-    transform 0.24s cubic-bezier(0.22, 1.32, 0.36, 1);
-  will-change: left, width, top, bottom, transform;
+    opacity 0.16s ease;
+  will-change: transform, width;
 }
 
 .liquid-tab-thumb.is-ready {
@@ -1420,152 +1414,71 @@ body.ui-light.ui-liquid .liquid-tabs::before {
 
 .liquid-tab-thumb.is-dragging {
   transition:
-    top 0.22s cubic-bezier(0.22, 1.38, 0.36, 1),
-    bottom 0.22s cubic-bezier(0.22, 1.38, 0.36, 1),
     background-color 0.16s ease,
     box-shadow 0.16s ease,
-    opacity 0.14s ease,
-    transform 0.08s linear;
+    opacity 0.14s ease;
 }
 
-/* Protruding crystal-clear convex glass droplet (sits above base row with cutout mask = zero double text!) */
+/* Active / Drag / Press crystal droplet — ultra-transparent, razor-sharp specular bevel, zero fog! */
 .liquid-tab-thumb.is-bubble {
-  z-index: 6;
+  z-index: 2;
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.1) 0%,
-    rgba(255, 255, 255, 0.02) 45%,
-    rgba(255, 255, 255, 0.07) 100%
+    rgba(255, 255, 255, 0.15) 0%,
+    rgba(255, 255, 255, 0.03) 48%,
+    rgba(255, 255, 255, 0.09) 100%
   );
+  backdrop-filter: blur(4px) saturate(185%) brightness(1.08);
+  -webkit-backdrop-filter: blur(4px) saturate(185%) brightness(1.08);
   box-shadow:
-    /* Thick glass meniscus chromatic inner dispersion */
-    inset 0 1.5px 2px rgba(255, 255, 255, 0.72),
-    inset 0 -1.5px 2px rgba(255, 255, 255, 0.44),
-    inset 2px 0 3px rgba(72, 202, 255, 0.34),
-    inset -2px 0 3px rgba(255, 165, 210, 0.22),
-    /* Deep lifted shadow cast onto the track & content behind */
-    0 14px 34px -6px rgba(0, 0, 0, 0.68),
-    0 4px 12px rgba(0, 0, 0, 0.42);
+    inset 0 1.2px 0.5px rgba(255, 255, 255, 0.85),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.36),
+    inset 1px 0 0.5px rgba(255, 255, 255, 0.28),
+    inset -1px 0 0.5px rgba(255, 255, 255, 0.28),
+    0 0 0 0.75px rgba(255, 255, 255, 0.34),
+    0 12px 28px -6px rgba(0, 0, 0, 0.62),
+    0 2px 8px rgba(0, 0, 0, 0.36);
 }
 
-/* Optical refraction layer behind the zoomed clone inside the lens */
-.liquid-lens-optics {
+.liquid-tab-thumb-specular {
   position: absolute;
   inset: 0;
   border-radius: 9999px;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.18s ease;
   background:
-    radial-gradient(ellipse 82% 34% at 50% 4%, rgba(255, 255, 255, 0.24) 0%, transparent 72%),
-    radial-gradient(ellipse 68% 28% at 50% 98%, rgba(255, 255, 255, 0.16) 0%, transparent 74%);
+    radial-gradient(ellipse 72% 30% at 50% 6%, rgba(255, 255, 255, 0.34) 0%, transparent 72%),
+    radial-gradient(ellipse 56% 42% at 50% 68%, rgba(50, 180, 255, 0.14) 0%, transparent 76%),
+    radial-gradient(ellipse 56% 24% at 50% 100%, rgba(255, 255, 255, 0.18) 0%, transparent 72%);
+  transition: opacity 0.18s ease;
 }
 
-.liquid-tab-thumb.is-bubble .liquid-lens-optics {
+.liquid-tab-thumb.is-bubble .liquid-tab-thumb-specular {
   opacity: 1;
-  backdrop-filter: blur(1.8px) saturate(165%) brightness(1.09);
-  -webkit-backdrop-filter: blur(1.8px) saturate(165%) brightness(1.09);
-}
-
-@supports (backdrop-filter: url(#lg-lens-refract)) {
-  .liquid-tab-thumb.is-bubble .liquid-lens-optics {
-    backdrop-filter: url(#lg-lens-refract) blur(1.2px) saturate(165%) brightness(1.08);
-    -webkit-backdrop-filter: url(#lg-lens-refract) blur(1.2px) saturate(165%) brightness(1.08);
-  }
-}
-
-/* Directional Fresnel rim ring around the protruding glass droplet */
-.liquid-tab-thumb-rim {
-  position: absolute;
-  inset: 0;
-  border-radius: 9999px;
-  padding: 1.25px;
-  pointer-events: none;
-  opacity: 0;
-  z-index: 4;
-  background: linear-gradient(
-    136deg,
-    rgba(255, 255, 255, 0.92) 0%,
-    rgba(130, 218, 255, 0.42) 22%,
-    rgba(255, 255, 255, 0.12) 48%,
-    rgba(255, 195, 222, 0.34) 76%,
-    rgba(255, 255, 255, 0.8) 100%
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  transition: opacity 0.16s ease;
-}
-
-.liquid-tab-thumb.is-bubble .liquid-tab-thumb-rim {
-  opacity: 1;
-}
-
-/* Synchronized magnified tab clone clipped inside the glass droplet */
-.liquid-lens-magnifier {
-  position: absolute;
-  left: 0;
-  display: flex;
-  align-items: stretch;
-  padding: 4px;
-  pointer-events: none;
-  opacity: 0;
-  z-index: 3;
-  transition: opacity 0.12s ease;
-  will-change: transform;
-}
-
-.liquid-lens-magnifier.is-open {
-  opacity: 1;
-}
-
-.liquid-lens-clone-item {
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 52px;
-  padding: 6px 10px 5px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  color: rgba(255, 255, 255, 0.92);
-  white-space: nowrap;
-}
-
-.liquid-lens-clone-item.active {
-  color: var(--liquid-active);
 }
 
 body.ui-light .liquid-tab-thumb {
   background: rgba(17, 24, 39, 0.08);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
     0 2px 8px -3px rgba(17, 24, 39, 0.14);
 }
 
 body.ui-light .liquid-tab-thumb.is-bubble {
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.34) 0%,
-    rgba(255, 255, 255, 0.08) 46%,
-    rgba(255, 255, 255, 0.22) 100%
+    rgba(255, 255, 255, 0.54) 0%,
+    rgba(255, 255, 255, 0.16) 50%,
+    rgba(255, 255, 255, 0.36) 100%
   );
+  backdrop-filter: blur(4px) saturate(180%) brightness(1.03);
+  -webkit-backdrop-filter: blur(4px) saturate(180%) brightness(1.03);
   box-shadow:
-    inset 0 1.5px 2px rgba(255, 255, 255, 0.98),
-    inset 0 -1.5px 2px rgba(255, 255, 255, 0.72),
-    inset 2px 0 3px rgba(56, 178, 255, 0.26),
-    inset -2px 0 3px rgba(255, 165, 200, 0.2),
-    0 14px 30px -8px rgba(17, 24, 39, 0.26),
-    0 3px 10px rgba(17, 24, 39, 0.1);
-}
-
-body.ui-light .liquid-lens-clone-item {
-  color: rgba(17, 24, 39, 0.88);
-}
-
-body.ui-light .liquid-lens-clone-item.active {
-  color: var(--liquid-active);
+    inset 0 1.2px 0.5px rgba(255, 255, 255, 0.98),
+    inset 0 -1px 0.5px rgba(255, 255, 255, 0.72),
+    0 0 0 0.75px rgba(17, 24, 39, 0.1),
+    0 12px 26px -8px rgba(17, 24, 39, 0.24),
+    0 2px 8px rgba(17, 24, 39, 0.08);
 }
 
 /* Individual tab buttons (vertical icon + label matching iOS 26 Photos dock) */
@@ -1573,6 +1486,7 @@ body.ui-light .liquid-lens-clone-item.active {
 .liquid-tab-btn:hover,
 .liquid-tab-btn:active {
   position: relative;
+  z-index: 4;
   flex: 1 1 0;
   min-width: 0;
   min-height: 52px;
@@ -1584,15 +1498,17 @@ body.ui-light .liquid-lens-clone-item.active {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   filter: none;
-  color: rgba(255, 255, 255, 0.86);
+  color: rgba(255, 255, 255, 0.84);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 3px;
   white-space: nowrap;
-  transform: none;
-  transition: color 0.16s ease;
+  transform: scale(1);
+  transition:
+    color 0.14s ease,
+    transform 0.24s cubic-bezier(0.22, 1.38, 0.36, 1);
 }
 
 .liquid-tab-icon {
@@ -1619,8 +1535,13 @@ body.ui-light .liquid-lens-clone-item.active {
   font-weight: 700;
 }
 
+.liquid-tab-btn.is-magnified,
+.liquid-tab-btn.is-magnified:active {
+  transform: scale(1.12);
+}
+
 body.ui-light .liquid-tab-btn {
-  color: rgba(17, 24, 39, 0.72);
+  color: rgba(17, 24, 39, 0.7);
 }
 
 body.ui-light .liquid-tab-btn.active {
@@ -1674,7 +1595,7 @@ body.ui-liquid .settings-shell {
   box-shadow: none;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  transition: left 0.2s ease, width 0.2s ease, opacity 0.15s ease;
+  transition: transform 0.2s ease, width 0.2s ease, opacity 0.15s ease;
 }
 
 .liquid-tabs.is-classic .liquid-tab-btn {
@@ -2041,8 +1962,8 @@ body.ui-light .seg-btn.active {
   background: var(--header-bg);
   border-bottom: 0.5px solid var(--glass-edge);
   box-shadow: 0 10px 26px -18px var(--shadow-color);
-  backdrop-filter: blur(30px) saturate(190%);
-  -webkit-backdrop-filter: blur(30px) saturate(190%);
+  backdrop-filter: blur(20px) saturate(185%);
+  -webkit-backdrop-filter: blur(20px) saturate(185%);
 }
 
 @media (max-width: 960px) {
@@ -2289,7 +2210,7 @@ input[type="range"]::-moz-range-thumb {
   .header-actions {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
+    gap: 7px;
     width: 100%;
   }
 
@@ -2298,12 +2219,14 @@ input[type="range"]::-moz-range-thumb {
     width: 100%;
     justify-content: center;
     text-align: center;
-    white-space: normal;
-    line-height: 1.25;
-    padding: 10px 12px;
-    font-size: 12.5px;
+    white-space: nowrap;
+    line-height: 1.2;
+    padding: 8px 10px;
+    font-size: 12px;
     min-width: 0;
-    min-height: 44px;
+    min-height: 38px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .workspace-tabs-wrap {

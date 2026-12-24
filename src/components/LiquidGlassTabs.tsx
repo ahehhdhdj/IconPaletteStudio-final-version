@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 export interface LiquidTabOption<T extends string> {
   value: T;
@@ -21,87 +21,10 @@ interface ThumbMetrics {
   ready: boolean;
 }
 
-interface TrackSize {
-  width: number;
-  height: number;
-}
-
-interface ShellPull {
-  tx: number;
-  ty: number;
-  sx: number;
-  sy: number;
-}
-
-const NEUTRAL_PULL: ShellPull = { tx: 0, ty: 0, sx: 1, sy: 1 };
-
-function rubberBand(offset: number, limit = 18): number {
+function rubberBand(offset: number, limit = 16): number {
   const abs = Math.abs(offset);
-  const damped = (limit * abs) / (abs + limit * 2.15);
+  const damped = (limit * abs) / (abs + limit * 2.2);
   return Math.sign(offset) * damped;
-}
-
-let cachedCapsuleMapUrl: string | null = null;
-
-/**
- * Generates a smooth rounded-capsule convex meniscus normal map once on an offscreen
- * canvas. Neutral interior (128,128) keeps icons/text razor sharp while the outer
- * curved rim bends refracted light outward just like iOS 26 Liquid Glass.
- */
-function getCapsuleDisplacementMapUrl(): string | null {
-  if (typeof document === 'undefined') return null;
-  if (cachedCapsuleMapUrl) return cachedCapsuleMapUrl;
-  try {
-    const w = 180;
-    const h = 92;
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-
-    const imgData = ctx.createImageData(w, h);
-    const data = imgData.data;
-    const r = h * 0.5;
-    const cxHalf = w * 0.5 - r;
-    const cy = h * 0.5;
-    const bevel = 16;
-
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        // Signed distance to rounded stadium/capsule
-        const px = x + 0.5 - w * 0.5;
-        const py = y + 0.5 - cy;
-        const qx = Math.max(0, Math.abs(px) - cxHalf);
-        const distFromSpine = Math.hypot(qx, py);
-        const depth = r - distFromSpine; // >0 inside capsule, 0 at edge
-
-        let nx = 0;
-        let ny = 0;
-        if (depth >= -2 && depth < bevel && distFromSpine > 0.0001) {
-          const t = Math.max(0, Math.min(1, depth / bevel));
-          // Steep cubic meniscus slope near the rim, fading flat to 0 inside
-          const strength = (1 - t) * (1 - t);
-          const dirX = (px >= 0 ? 1 : -1) * (qx / distFromSpine);
-          const dirY = py / distFromSpine;
-          nx = dirX * strength;
-          ny = dirY * strength;
-        }
-
-        const idx = (y * w + x) * 4;
-        data[idx] = Math.round(128 + nx * 127);
-        data[idx + 1] = Math.round(128 + ny * 127);
-        data[idx + 2] = 128;
-        data[idx + 3] = 255;
-      }
-    }
-
-    ctx.putImageData(imgData, 0, 0);
-    cachedCapsuleMapUrl = canvas.toDataURL('image/png');
-    return cachedCapsuleMapUrl;
-  } catch {
-    return null;
-  }
 }
 
 export function LiquidGlassTabs<T extends string>({
@@ -113,49 +36,84 @@ export function LiquidGlassTabs<T extends string>({
   liquidEnabled = true,
 }: LiquidGlassTabsProps<T>): React.ReactElement {
   const trackRef = useRef<HTMLDivElement>(null);
+  const thumbRef = useRef<HTMLDivElement>(null);
   const btnRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const [metrics, setMetrics] = useState<ThumbMetrics>({ left: 4, width: 0, ready: false });
-  const [trackSize, setTrackSize] = useState<TrackSize>({ width: 0, height: 60 });
   const [isPressed, setIsPressed] = useState(false);
   const [isSliding, setIsSliding] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
-  const [dragCenterX, setDragCenterX] = useState<number | null>(null);
-  const [velocityStretch, setVelocityStretch] = useState(0);
-  const [velocitySkew, setVelocitySkew] = useState(0);
-  const [shellPull, setShellPull] = useState<ShellPull>(NEUTRAL_PULL);
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [shellRebound, setShellRebound] = useState(false);
 
+  const metricsRef = useRef<ThumbMetrics>(metrics);
+  metricsRef.current = metrics;
+
   const slideTimerRef = useRef<number | null>(null);
-  const velDecayTimerRef = useRef<number | null>(null);
   const reboundTimerRef = useRef<number | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+
+  // Pure ref-driven motion state (120/144Hz zero-React-render drag updates)
+  const motionRef = useRef({
+    thumbX: 4,
+    scaleX: 1,
+    scaleY: 1,
+    shellTx: 0,
+    shellTy: 0,
+    shellSx: 1,
+    shellSy: 1,
+    velStretch: 0,
+  });
+
   const dragStateRef = useRef<{
     pointerId: number;
     startX: number;
     startY: number;
     lastX: number;
     lastT: number;
+    trackWidth: number;
+    trackLeft: number;
     active: boolean;
     lastValue: T;
+    lastHoverIdx: number | null;
+    pendingClientX: number;
+    pendingClientY: number;
   } | null>(null);
-
-  const displacementMapUrl = useMemo(
-    () => (liquidEnabled ? getCapsuleDisplacementMapUrl() : null),
-    [liquidEnabled]
-  );
 
   const activeIndex = Math.max(
     0,
     options.findIndex((opt) => opt.value === value)
   );
 
+  const applyMotionToDom = useCallback(() => {
+    const track = trackRef.current;
+    const thumb = thumbRef.current;
+    const m = motionRef.current;
+    if (track) {
+      if (liquidEnabled) {
+        track.style.transform = `translate3d(${m.shellTx.toFixed(2)}px, ${m.shellTy.toFixed(2)}px, 0) scaleX(${m.shellSx.toFixed(3)}) scaleY(${m.shellSy.toFixed(3)})`;
+      } else {
+        track.style.transform = '';
+      }
+    }
+    if (thumb) {
+      thumb.style.transform = liquidEnabled
+        ? `translate3d(${m.thumbX.toFixed(2)}px, 0, 0) scaleX(${m.scaleX.toFixed(3)}) scaleY(${m.scaleY.toFixed(3)})`
+        : `translate3d(${m.thumbX.toFixed(2)}px, 0, 0)`;
+    }
+  }, [liquidEnabled]);
+
+  const cancelRaf = () => {
+    if (rafIdRef.current !== null) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+  };
+
   const clearTimers = () => {
+    cancelRaf();
     if (slideTimerRef.current !== null) {
       window.clearTimeout(slideTimerRef.current);
       slideTimerRef.current = null;
-    }
-    if (velDecayTimerRef.current !== null) {
-      window.clearTimeout(velDecayTimerRef.current);
-      velDecayTimerRef.current = null;
     }
     if (reboundTimerRef.current !== null) {
       window.clearTimeout(reboundTimerRef.current);
@@ -163,37 +121,49 @@ export function LiquidGlassTabs<T extends string>({
     }
   };
 
+  const resetShellToNeutral = useCallback(() => {
+    const m = motionRef.current;
+    m.shellTx = 0;
+    m.shellTy = 0;
+    m.shellSx = 1;
+    m.shellSy = 1;
+    applyMotionToDom();
+  }, [applyMotionToDom]);
+
   const triggerShellBounce = useCallback(
     (dir = 0) => {
       if (!liquidEnabled) return;
-      setShellPull({
-        tx: dir * 4,
-        ty: 0,
-        sx: 1.032,
-        sy: 0.985,
-      });
+      const m = motionRef.current;
+      m.shellTx = dir * 3;
+      m.shellTy = 0;
+      m.shellSx = 1.028;
+      m.shellSy = 0.988;
       setShellRebound(true);
+      applyMotionToDom();
       if (reboundTimerRef.current !== null) {
         window.clearTimeout(reboundTimerRef.current);
       }
       window.requestAnimationFrame(() => {
-        setShellPull(NEUTRAL_PULL);
+        resetShellToNeutral();
       });
       reboundTimerRef.current = window.setTimeout(() => {
         setShellRebound(false);
         reboundTimerRef.current = null;
-      }, 460);
+      }, 420);
     },
-    [liquidEnabled]
+    [liquidEnabled, applyMotionToDom, resetShellToNeutral]
   );
 
   const triggerSlideBubble = useCallback(
     (direction = 0) => {
       if (!liquidEnabled) return;
       setIsSliding(true);
+      const m = motionRef.current;
+      m.thumbX = metricsRef.current.left;
+      m.scaleX = direction !== 0 ? 1.18 : 1.12;
+      m.scaleY = 1.24;
+      applyMotionToDom();
       if (direction !== 0) {
-        setVelocityStretch(0.14);
-        setVelocitySkew(direction * 2.2);
         triggerShellBounce(direction);
       }
       if (slideTimerRef.current !== null) {
@@ -201,12 +171,15 @@ export function LiquidGlassTabs<T extends string>({
       }
       slideTimerRef.current = window.setTimeout(() => {
         setIsSliding(false);
-        setVelocityStretch(0);
-        setVelocitySkew(0);
+        motionRef.current.velStretch = 0;
+        motionRef.current.scaleX = 1;
+        motionRef.current.scaleY = 1;
+        motionRef.current.thumbX = metricsRef.current.left;
+        applyMotionToDom();
         slideTimerRef.current = null;
-      }, 390);
+      }, 280);
     },
-    [liquidEnabled, triggerShellBounce]
+    [liquidEnabled, applyMotionToDom, triggerShellBounce]
   );
 
   const measureActive = useCallback(() => {
@@ -215,25 +188,33 @@ export function LiquidGlassTabs<T extends string>({
     if (!track || !btn) return;
     const left = btn.offsetLeft;
     const width = btn.offsetWidth;
-    const tW = track.offsetWidth;
-    const tH = track.offsetHeight;
     setMetrics((prev) => {
       if (prev.ready && Math.abs(prev.left - left) < 0.5 && Math.abs(prev.width - width) < 0.5) {
         return prev;
       }
       return { left, width, ready: true };
     });
-    setTrackSize((prev) => {
-      if (Math.abs(prev.width - tW) < 0.5 && Math.abs(prev.height - tH) < 0.5) {
-        return prev;
-      }
-      return { width: tW, height: tH };
-    });
-  }, [activeIndex]);
+    if (!dragStateRef.current?.active) {
+      motionRef.current.thumbX = left;
+      applyMotionToDom();
+    }
+  }, [activeIndex, applyMotionToDom]);
 
   useLayoutEffect(() => {
     measureActive();
   }, [measureActive, options.length, liquidEnabled]);
+
+  useLayoutEffect(() => {
+    if (!isDragging && !isPressed) {
+      const m = motionRef.current;
+      m.thumbX = metrics.left;
+      if (!isSliding) {
+        m.scaleX = 1;
+        m.scaleY = 1;
+      }
+      applyMotionToDom();
+    }
+  }, [metrics.left, isDragging, isPressed, isSliding, applyMotionToDom]);
 
   useEffect(() => {
     const track = trackRef.current;
@@ -278,33 +259,106 @@ export function LiquidGlassTabs<T extends string>({
     [activeIndex, options.length]
   );
 
+  const flushDragFrame = useCallback(() => {
+    rafIdRef.current = null;
+    const state = dragStateRef.current;
+    if (!state || !state.active) return;
+
+    const clientX = state.pendingClientX;
+    const clientY = state.pendingClientY;
+    const dx = clientX - state.startX;
+    const dy = clientY - state.startY;
+    const curMetrics = metricsRef.current;
+    const pad = 4;
+    const half = Math.max(28, curMetrics.width / 2);
+    const minCenter = pad + half;
+    const maxCenter = state.trackWidth - pad - half;
+    const localX = clientX - state.trackLeft;
+
+    let overshoot = 0;
+    let nextCenter = localX;
+    if (localX < minCenter) {
+      overshoot = localX - minCenter;
+      nextCenter = minCenter + rubberBand(overshoot, 20);
+    } else if (localX > maxCenter) {
+      overshoot = localX - maxCenter;
+      nextCenter = maxCenter + rubberBand(overshoot, 20);
+    }
+
+    const now = performance.now();
+    const dt = Math.max(4, now - state.lastT);
+    const vx = Math.abs(clientX - state.lastX) / dt;
+    state.lastX = clientX;
+    state.lastT = now;
+
+    const m = motionRef.current;
+    const targetStretch = Math.min(0.14, vx * 0.085);
+    m.velStretch = m.velStretch * 0.65 + targetStretch * 0.35;
+
+    const absOvershoot = Math.abs(overshoot);
+    const extraX = Math.min(0.085, (Math.abs(dx) / 240) * 0.035 + (absOvershoot / 80) * 0.055);
+    const extraY = Math.min(0.1, (Math.abs(dy) / 130) * 0.085);
+
+    m.thumbX = nextCenter - curMetrics.width / 2;
+    m.scaleX = 1.12 + m.velStretch;
+    m.scaleY = 1.24 + m.velStretch * 0.25;
+    m.shellTx = rubberBand(dx * 0.1 + overshoot * 0.44, 16);
+    m.shellTy = rubberBand(dy * 0.28, 12);
+    m.shellSx = 1.016 + extraX - extraY * 0.28;
+    m.shellSy = 1.02 + extraY - extraX * 0.24;
+    applyMotionToDom();
+
+    const idx = resolveOptionIndexAtClientX(clientX);
+    if (idx !== state.lastHoverIdx) {
+      state.lastHoverIdx = idx;
+      setHoverIdx(idx);
+    }
+    const nextVal = options[idx]?.value;
+    if (nextVal && nextVal !== state.lastValue) {
+      state.lastValue = nextVal;
+      onChange(nextVal);
+    }
+  }, [applyMotionToDom, onChange, options, resolveOptionIndexAtClientX]);
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!liquidEnabled) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
-    const now = performance.now();
     const track = trackRef.current;
-    const trackRect = track?.getBoundingClientRect();
-    if (trackRect) {
-      setDragCenterX(
-        Math.max(
-          4 + metrics.width / 2,
-          Math.min(trackRect.width - 4 - metrics.width / 2, e.clientX - trackRect.left)
-        )
-      );
-    }
+    if (!track) return;
+    const rect = track.getBoundingClientRect();
+    const now = performance.now();
+    const idx = resolveOptionIndexAtClientX(e.clientX);
+    const btn = btnRefs.current[idx];
+    const snappedLeft = btn ? btn.offsetLeft : metricsRef.current.left;
+
     dragStateRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
       lastX: e.clientX,
       lastT: now,
+      trackWidth: rect.width,
+      trackLeft: rect.left,
       active: false,
       lastValue: value,
+      lastHoverIdx: idx,
+      pendingClientX: e.clientX,
+      pendingClientY: e.clientY,
     };
+
+    const m = motionRef.current;
+    m.thumbX = snappedLeft;
+    m.scaleX = 1.12;
+    m.scaleY = 1.24;
+    m.shellTx = 0;
+    m.shellTy = 0;
+    m.shellSx = 1.018;
+    m.shellSy = 1.022;
     setShellRebound(false);
-    setShellPull({ tx: 0, ty: 0, sx: 1.02, sy: 1.025 });
     setIsPressed(true);
-    const idx = resolveOptionIndexAtClientX(e.clientX);
+    setHoverIdx(idx);
+    applyMotionToDom();
+
     const nextVal = options[idx]?.value;
     if (nextVal && nextVal !== value) {
       dragStateRef.current.lastValue = nextVal;
@@ -316,9 +370,11 @@ export function LiquidGlassTabs<T extends string>({
     if (!liquidEnabled) return;
     const state = dragStateRef.current;
     if (!state || state.pointerId !== e.pointerId) return;
-    const dx = e.clientX - state.startX;
-    const dy = e.clientY - state.startY;
+    state.pendingClientX = e.clientX;
+    state.pendingClientY = e.clientY;
     if (!state.active) {
+      const dx = e.clientX - state.startX;
+      const dy = e.clientY - state.startY;
       if (Math.hypot(dx, dy) < 4) return;
       state.active = true;
       setIsDragging(true);
@@ -328,84 +384,31 @@ export function LiquidGlassTabs<T extends string>({
         // Ignore capture failure on unsupported platforms
       }
     }
-
-    const track = trackRef.current;
-    if (!track) return;
-    const trackRect = track.getBoundingClientRect();
-    const pad = 4;
-    const half = Math.max(28, metrics.width / 2);
-    const minCenter = pad + half;
-    const maxCenter = trackRect.width - pad - half;
-    const localX = e.clientX - trackRect.left;
-
-    // Rubber-band resistance when pulling beyond left or right edge
-    let overshoot = 0;
-    let nextCenter = localX;
-    if (localX < minCenter) {
-      overshoot = localX - minCenter;
-      nextCenter = minCenter + rubberBand(overshoot, 24);
-    } else if (localX > maxCenter) {
-      overshoot = localX - maxCenter;
-      nextCenter = maxCenter + rubberBand(overshoot, 24);
-    }
-    setDragCenterX(nextCenter);
-
-    // Whole capsule stretches elastically toward horizontal & vertical pull (matching video)
-    const absOvershoot = Math.abs(overshoot);
-    const extraX = Math.min(0.11, (Math.abs(dx) / 220) * 0.045 + (absOvershoot / 70) * 0.075);
-    const extraY = Math.min(0.13, (Math.abs(dy) / 120) * 0.11);
-    setShellPull({
-      tx: rubberBand(dx * 0.13 + overshoot * 0.52, 20),
-      ty: rubberBand(dy * 0.32, 14),
-      sx: 1.02 + extraX - extraY * 0.3,
-      sy: 1.025 + extraY - extraX * 0.28,
-    });
-
-    const now = performance.now();
-    const dt = Math.max(8, now - state.lastT);
-    const vx = (e.clientX - state.lastX) / dt;
-    state.lastX = e.clientX;
-    state.lastT = now;
-
-    const absV = Math.min(1.8, Math.abs(vx));
-    setVelocityStretch(absV * 0.16);
-    setVelocitySkew(Math.max(-3.6, Math.min(3.6, vx * 2.1)));
-
-    if (velDecayTimerRef.current !== null) {
-      window.clearTimeout(velDecayTimerRef.current);
-    }
-    velDecayTimerRef.current = window.setTimeout(() => {
-      setVelocityStretch(0);
-      setVelocitySkew(0);
-      velDecayTimerRef.current = null;
-    }, 95);
-
-    const idx = resolveOptionIndexAtClientX(e.clientX);
-    const nextVal = options[idx]?.value;
-    if (nextVal && nextVal !== state.lastValue) {
-      state.lastValue = nextVal;
-      onChange(nextVal);
+    if (rafIdRef.current === null) {
+      rafIdRef.current = window.requestAnimationFrame(flushDragFrame);
     }
   };
 
   const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     const state = dragStateRef.current;
     if (!state || state.pointerId !== e.pointerId) return;
+    cancelRaf();
     const wasDragging = state.active;
+    dragStateRef.current = null;
     setIsPressed(false);
+    setHoverIdx(null);
     setShellRebound(true);
-    setShellPull(NEUTRAL_PULL);
+    resetShellToNeutral();
     if (reboundTimerRef.current !== null) {
       window.clearTimeout(reboundTimerRef.current);
     }
     reboundTimerRef.current = window.setTimeout(() => {
       setShellRebound(false);
       reboundTimerRef.current = null;
-    }, 460);
+    }, 420);
 
     if (wasDragging) {
       setIsDragging(false);
-      setDragCenterX(null);
       triggerSlideBubble(0);
       try {
         e.currentTarget.releasePointerCapture(e.pointerId);
@@ -413,9 +416,12 @@ export function LiquidGlassTabs<T extends string>({
         // Ignore
       }
     } else {
-      setDragCenterX(null);
+      motionRef.current.velStretch = 0;
+      motionRef.current.thumbX = metricsRef.current.left;
+      motionRef.current.scaleX = 1;
+      motionRef.current.scaleY = 1;
+      applyMotionToDom();
     }
-    dragStateRef.current = null;
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -432,30 +438,6 @@ export function LiquidGlassTabs<T extends string>({
   };
 
   const isBubbleActive = liquidEnabled && (isPressed || isDragging || isSliding);
-  const thumbLeft =
-    liquidEnabled && (isDragging || isPressed) && dragCenterX !== null
-      ? dragCenterX - metrics.width / 2
-      : metrics.left;
-
-  // Expanded droplet dimensions matching the protruding convex glass lens in the video
-  const expandX = isBubbleActive ? 14 + Math.min(18, velocityStretch * 85) : 0;
-  const expandY = isBubbleActive ? 11 + Math.min(4, velocityStretch * 14) : 0;
-  const lensW = Math.max(0, metrics.width + expandX * 2);
-  const lensLeft = thumbLeft - expandX;
-  const lensCenterX = thumbLeft + metrics.width / 2;
-  const lensScale = isBubbleActive ? 1.16 : 1;
-
-  // Cutout mask on base labels so magnified clone inside the droplet has ZERO double-text
-  const maskStart = Math.max(0, lensLeft + 5);
-  const maskEnd = lensLeft + lensW - 5;
-  const baseLabelsMask =
-    isBubbleActive && metrics.ready && lensW > 12
-      ? `linear-gradient(to right, #000 0px, #000 ${maskStart.toFixed(1)}px, transparent ${(maskStart + 4).toFixed(1)}px, transparent ${Math.max(maskStart + 4, maskEnd - 4).toFixed(1)}px, #000 ${maskEnd.toFixed(1)}px, #000 100%)`
-      : undefined;
-
-  // Exact inverse alignment so the cloned row inside the droplet magnifies straight around the lens center
-  const cloneInnerWidth = trackSize.width > 0 ? trackSize.width : '100%';
-  const cloneShiftX = -lensLeft;
 
   const thumbClass = [
     'liquid-tab-thumb',
@@ -483,13 +465,6 @@ export function LiquidGlassTabs<T extends string>({
       className={trackClass}
       role="tablist"
       aria-label={ariaLabel}
-      style={
-        liquidEnabled
-          ? {
-              transform: `translate3d(${shellPull.tx.toFixed(2)}px, ${shellPull.ty.toFixed(2)}px, 0) scaleX(${shellPull.sx.toFixed(3)}) scaleY(${shellPull.sy.toFixed(3)})`,
-            }
-          : undefined
-      }
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={endDrag}
@@ -497,127 +472,22 @@ export function LiquidGlassTabs<T extends string>({
       onPointerLeave={endDrag}
       onKeyDown={handleKeyDown}
     >
-      {/* Hidden SVG convex glass refraction filter (used gracefully in Chromium/Android WebView) */}
-      {liquidEnabled && displacementMapUrl && (
-        <svg className="liquid-svg-defs" width="0" height="0" aria-hidden="true">
-          <defs>
-            <filter
-              id="lg-lens-refract"
-              x="-8%"
-              y="-14%"
-              width="116%"
-              height="128%"
-              colorInterpolationFilters="sRGB"
-            >
-              <feImage
-                href={displacementMapUrl}
-                x="0"
-                y="0"
-                width="100%"
-                height="100%"
-                preserveAspectRatio="none"
-                result="lg-map"
-              />
-              <feDisplacementMap
-                in="SourceGraphic"
-                in2="lg-map"
-                scale="18"
-                xChannelSelector="R"
-                yChannelSelector="G"
-                result="lg-disp"
-              />
-              <feGaussianBlur in="lg-disp" stdDeviation="0.45" result="lg-soft" />
-            </filter>
-            <filter
-              id="lg-capsule-refract"
-              x="-4%"
-              y="-8%"
-              width="108%"
-              height="116%"
-              colorInterpolationFilters="sRGB"
-            >
-              <feImage
-                href={displacementMapUrl}
-                x="0"
-                y="0"
-                width="100%"
-                height="100%"
-                preserveAspectRatio="none"
-                result="cap-map"
-              />
-              <feDisplacementMap
-                in="SourceGraphic"
-                in2="cap-map"
-                scale="10"
-                xChannelSelector="R"
-                yChannelSelector="G"
-              />
-            </filter>
-          </defs>
-        </svg>
-      )}
-
-      {/* Resting pill / lifted protruding crystal magnifying droplet */}
       <div
+        ref={thumbRef}
         className={thumbClass}
         aria-hidden="true"
         style={{
-          left: `${lensLeft.toFixed(2)}px`,
-          width: metrics.width > 0 ? `${lensW.toFixed(2)}px` : undefined,
-          top: isBubbleActive ? `${-expandY}px` : undefined,
-          bottom: isBubbleActive ? `${-expandY}px` : undefined,
-          transform:
-            liquidEnabled && isBubbleActive && velocitySkew !== 0
-              ? `skewX(${velocitySkew.toFixed(2)}deg)`
-              : undefined,
+          width: metrics.width > 0 ? `${metrics.width}px` : undefined,
         }}
       >
-        {liquidEnabled && (
-          <>
-            <span className="liquid-lens-optics" />
-            {/* Real clipped magnified clone of icons + labels right inside the convex lens */}
-            <div
-              className={`liquid-lens-magnifier${isBubbleActive ? ' is-open' : ''}`}
-              style={{
-                width: typeof cloneInnerWidth === 'number' ? `${cloneInnerWidth}px` : cloneInnerWidth,
-                height: `${trackSize.height}px`,
-                top: isBubbleActive ? `${expandY.toFixed(1)}px` : '-4px',
-                transformOrigin: `${lensCenterX.toFixed(1)}px 50%`,
-                transform: `translate3d(${cloneShiftX.toFixed(2)}px, 0, 0) scale(${lensScale})`,
-              }}
-            >
-              {options.map((opt) => {
-                const isActive = opt.value === value;
-                return (
-                  <div
-                    key={opt.value}
-                    className={`liquid-lens-clone-item${isActive ? ' active' : ''}`}
-                  >
-                    {opt.icon && <span className="liquid-tab-icon">{opt.icon}</span>}
-                    <span className="liquid-tab-label">{opt.label}</span>
-                  </div>
-                );
-              })}
-            </div>
-            <span className="liquid-tab-thumb-rim" />
-          </>
-        )}
+        {liquidEnabled && <span className="liquid-tab-thumb-specular" />}
       </div>
 
-      {/* Real interactive tab buttons (masked out directly under the lifted lens so zero double text) */}
-      <div
-        className="liquid-tabs-base-row"
-        style={
-          liquidEnabled && baseLabelsMask
-            ? {
-                WebkitMaskImage: baseLabelsMask,
-                maskImage: baseLabelsMask,
-              }
-            : undefined
-        }
-      >
+      <div className="liquid-tabs-base-row">
         {options.map((opt, idx) => {
           const isActive = opt.value === value;
+          const isMagnified =
+            isBubbleActive && (hoverIdx !== null ? hoverIdx === idx : isActive);
           return (
             <button
               key={opt.value}
@@ -628,7 +498,7 @@ export function LiquidGlassTabs<T extends string>({
               role="tab"
               aria-selected={isActive}
               tabIndex={isActive ? 0 : -1}
-              className={`liquid-tab-btn${isActive ? ' active' : ''}`}
+              className={`liquid-tab-btn${isActive ? ' active' : ''}${isMagnified ? ' is-magnified' : ''}`}
               onClick={() => {
                 if (opt.value !== value) {
                   const dir = Math.sign(idx - activeIndex);

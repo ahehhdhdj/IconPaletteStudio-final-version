@@ -43,7 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
               }
             }}
           >
-            Загрузить файлы / ZIP / MTZ
+            Файлы / ZIP / MTZ
           </button>
           <input
             ref={fileInputRef}
@@ -68,7 +68,7 @@ export const Header: React.FC<HeaderProps> = ({
               }
             }}
           >
-            Из галереи
+            Галерея
           </button>
           <input
             ref={galleryInputRef}
@@ -97,7 +97,7 @@ export const Header: React.FC<HeaderProps> = ({
               }
             }}
           >
-            Из папки
+            Папка
           </button>
           <input
             ref={folderInputRef}
@@ -118,13 +118,13 @@ export const Header: React.FC<HeaderProps> = ({
           />
 
           <button type="button" className="primary" onClick={onDownloadAll}>
-            Скачать все иконки
+            Скачать всё
           </button>
           <button type="button" onClick={onExportZip}>
-            Скачать ZIP
+            Экспорт ZIP
           </button>
           <button type="button" onClick={onExportMtz}>
-            Скачать MTZ
+            Экспорт MTZ
           </button>
         </div>
       </div>
