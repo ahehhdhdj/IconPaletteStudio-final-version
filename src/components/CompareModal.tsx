@@ -23,6 +23,7 @@ interface CompareModalProps {
     options: CustomIconOptions
   ) => void;
   onResetIcon: (item: IconItem) => void;
+  onToggleExcluded: (item: IconItem) => void;
 }
 
 const DEFAULT_CUSTOM_OPTS: CustomIconOptions = {
@@ -45,6 +46,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({
   onDownload,
   onApplyCustomImage,
   onResetIcon,
+  onToggleExcluded,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -142,6 +144,7 @@ export const CompareModal: React.FC<CompareModalProps> = ({
               <div className="sub">
                 {item.width} × {item.height} px
                 {isLocked ? ' · своя картинка' : ''}
+                {item.excluded ? ' · исключена из MTZ' : ''}
               </div>
             )}
           </div>
@@ -171,6 +174,26 @@ export const CompareModal: React.FC<CompareModalProps> = ({
             )}
           </div>
         </div>
+
+        {item && (
+          <div className="color-box" style={{ marginBottom: 12 }}>
+            <div className="color-top" style={{ marginBottom: 0 }}>
+              <div>
+                <span>Исключить из перекраски MTZ</span>
+                <div className="sub" style={{ marginTop: 2 }}>
+                  Сохранит оригинальный значок приложения при экспорте темы
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`ui-pill${item.excluded ? ' active' : ''}`}
+                onClick={() => onToggleExcluded(item)}
+              >
+                {item.excluded ? 'Оригинал' : 'Красить'}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="custom-icon-panel">
           <div className="custom-icon-head">

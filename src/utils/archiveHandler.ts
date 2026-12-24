@@ -16,6 +16,7 @@ import {
   SRC_BG,
   uniqueExportName,
 } from './recolorEngine';
+import { generateMtzPreviewCoverBytes } from './contrastAndPresets';
 
 export function normalizeZipPath(p: string): string {
   return String(p || '').replace(/^\\+/, '').replace(/^\/+/, '');
@@ -385,12 +386,13 @@ export async function extractImagesFromFileList(
 
 export async function buildZipArchive(
   items: IconItem[],
-  onProgress?: (message: string) => void
+  onProgress?: (message: string) => void,
+  targetSize = 0
 ): Promise<Blob> {
   const zip = new JSZip();
   const usedNames = new Set<string>();
   for (let i = 0; i < items.length; i++) {
-    const exp = await getExportData(items[i]);
+    const exp = await getExportData(items[i], targetSize);
     zip.file(uniqueExportName(exp.fileName, usedNames), exp.blob);
     if ((i + 1) % 8 === 0 || i === items.length - 1) {
       onProgress?.(`Упаковка ZIP: ${i + 1} / ${items.length}...`);
@@ -412,6 +414,9 @@ export interface MtzBuildOptions {
   globalAutoTheme?: MtzGlobalThemeMode;
   paletteSpec?: PaletteSpec;
   iconShape?: IconShape;
+  exportSize?: number;
+  bgHex?: string;
+  fgHex?: string;
   onProgress?: (message: string) => void;
 }
 
@@ -711,9 +716,10 @@ export async function buildMtzArchive(
       : null;
 
   const onProgress = options?.onProgress;
+  const exportSize = options?.exportSize ?? 0;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    const exp = await getExportData(item);
+    const exp = await getExportData(item, exportSize);
     const bytes = new Uint8Array(await exp.blob.arrayBuffer());
     const cleanPath = normalizeZipPath(item.zipPath || `res/drawable-xxhdpi/${item.name}`);
     recoloredByPath.set(cleanPath.toLowerCase(), bytes);
@@ -896,6 +902,25 @@ export async function buildMtzArchive(
       '</MIUI-Theme>',
     ].join('\n');
     outerZip.file('description.xml', descXml);
+  }
+
+  // Generate crisp preview/preview_icons.jpg cover collage for Xiaomi Themes app
+  if (items.length > 0) {
+    try {
+      onProgress?.('Генерация обложки preview_icons.jpg...');
+      await yieldToUi();
+      const coverBytes = await generateMtzPreviewCoverBytes(items, {
+        title: titleTrim || 'Recolored Icons',
+        bgHex: options?.bgHex,
+        fgHex: options?.fgHex,
+        shape: options?.iconShape ?? 'shape-rounded',
+        wallpaperBlob: options?.wallpaperBlob,
+      });
+      outerZip.file('preview/preview_icons.jpg', coverBytes);
+      outerZip.file('preview/preview_icons_0.jpg', coverBytes);
+    } catch {
+      // Non-fatal: continue exporting MTZ even if cover collage fails
+    }
   }
 
   onProgress?.('Сохранение файла MTZ...');

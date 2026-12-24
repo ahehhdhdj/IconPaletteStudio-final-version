@@ -147,6 +147,12 @@ export const LiveIconPreview: React.FC<LiveIconPreviewProps> = ({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
+      if (sourceItem.excluded) {
+        ctx.clearRect(0, 0, w, h);
+        ctx.drawImage(sourceItem.canvas, 0, 0, w, h);
+        return;
+      }
+
       if (isIconCustomLocked(sourceItem) && sourceItem.dstImageData) {
         ctx.putImageData(sourceItem.dstImageData, 0, 0);
         return;
@@ -166,12 +172,14 @@ export const LiveIconPreview: React.FC<LiveIconPreviewProps> = ({
         rafRef.current = null;
       }
     };
-  }, [sourceItem, spec, sourceItem?.src32, sourceItem?.dstImageData]);
+  }, [sourceItem, spec, sourceItem?.src32, sourceItem?.dstImageData, sourceItem?.excluded]);
 
   const isLocked = sourceItem ? isIconCustomLocked(sourceItem) : false;
 
   const statusLabel = sourceItem
-    ? isLocked
+    ? sourceItem.excluded
+      ? 'Исключена из MTZ · оригинал'
+      : isLocked
       ? 'Своё фото · без перекраски'
       : hasUnappliedChanges
         ? isStuck

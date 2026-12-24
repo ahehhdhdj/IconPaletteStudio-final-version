@@ -52,6 +52,7 @@ export interface WallpaperPrefs {
 
 export type MtzWallpaperTarget = 'none' | 'both' | 'home' | 'lock';
 export type MtzGlobalThemeMode = 'off' | 'layers' | 'full';
+export type ExportSize = 0 | 192 | 256 | 512;
 
 export interface MtzExportPrefs {
   folderName: string;
@@ -64,6 +65,7 @@ export interface MtzExportPrefs {
   themeAuthor?: string;
   themeDesigner?: string;
   wallpaperTarget?: MtzWallpaperTarget;
+  exportSize?: ExportSize; // 0 = оригинал, 192/256/512 px
 }
 
 export interface UiPrefs {
@@ -116,6 +118,11 @@ export interface PaletteSpec {
   autoDetectPolarity?: boolean;
   shadow: ShadowMode;
   glow: GlowSpec;
+  symbolScale?: number; // 55..125 %, default 100
+  outlineWidth?: number; // 0..8 px, default 0
+  outlineColor?: [number, number, number];
+  shadowBlur?: number; // 0..18 px, default 0
+  shadowOpacity?: number; // 0..80 %, default 35
 }
 
 export interface IconItem {
@@ -148,6 +155,41 @@ export interface IconItem {
   blurHalfW?: number;
   blurHalfH?: number;
   blurCacheKey?: string;
+  excluded?: boolean; // Исключена из перекраски при экспорте MTZ (сохраняется оригинал)
+  customColorApplied?: boolean; // Покрашена индивидуально через мультивыбор
+}
+
+export interface SavedUserPreset {
+  id: string;
+  name: string;
+  bg: string;
+  fg: string;
+  mode: RecolorMode;
+  polarity: PolarityMode;
+  shadow: ShadowMode;
+  glow: {
+    enabled: boolean;
+    color: string;
+    position: GlowPosition;
+    intensity: number;
+    radius: number;
+    symbolGlow: number;
+    rimGlow: number;
+    useSecondColor: boolean;
+    secondColor: string;
+    softness: number;
+    centerFill: number;
+    offsetX: number;
+    offsetY: number;
+    rimThickness: number;
+    coreBoost: number;
+    blend: GlowBlendMode;
+  };
+  symbolScale?: number;
+  outlineWidth?: number;
+  outlineColor?: string;
+  shadowBlur?: number;
+  shadowOpacity?: number;
 }
 
 export interface PendingImageTask {

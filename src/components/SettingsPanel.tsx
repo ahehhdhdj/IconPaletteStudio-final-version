@@ -1,6 +1,7 @@
 import React, { useRef } from 'react';
 import type {
   DayThemePresetId,
+  ExportSize,
   IconShape,
   MtzGlobalThemeMode,
   MtzWallpaperTarget,
@@ -36,7 +37,9 @@ interface SettingsPanelProps {
   onOpenPresetTransfer: () => void;
   hasIcons: boolean;
   iconCount: number;
+  excludedCount?: number;
   statusText: string;
+  onOpenDesktopPreview?: () => void;
 }
 
 const NIGHT_KEYS: NightThemePresetId[] = [
@@ -85,7 +88,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onOpenPresetTransfer,
   hasIcons,
   iconCount,
+  excludedCount = 0,
   statusText,
+  onOpenDesktopPreview,
 }) => {
   const wallpaperInputRef = useRef<HTMLInputElement>(null);
   const mtzWallpaperInputRef = useRef<HTMLInputElement>(null);
@@ -318,6 +323,67 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 {mtzExport.autoDetectPolarity !== false
                   ? 'Автоматически определяет фон и знак по краевым пикселям каждой иконки при сборке MTZ для защиты от инверсии.'
                   : 'Использовать общий ручной режим полярности без индивидуальной адаптации иконок.'}
+              </div>
+            </div>
+
+            <div className="color-box">
+              <div className="color-top">
+                <span>Размер иконок при экспорте</span>
+              </div>
+              <div
+                className="glow-quick-pos"
+                role="group"
+                aria-label="Разрешение иконок при экспорте"
+                style={{ marginBottom: 4 }}
+              >
+                {(
+                  [
+                    { id: 0 as ExportSize, label: 'Оригинал' },
+                    { id: 192 as ExportSize, label: '192 px' },
+                    { id: 256 as ExportSize, label: '256 px' },
+                    { id: 512 as ExportSize, label: '512 px' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`ui-pill${(mtzExport.exportSize ?? 0) === opt.id ? ' active' : ''}`}
+                    onClick={() =>
+                      onUpdateUiPrefs({
+                        mtzExport: {
+                          ...mtzExport,
+                          exportSize: opt.id,
+                        },
+                      })
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <div className="sub" style={{ marginTop: 4 }}>
+                Применяется при сохранении MTZ, ZIP и всех PNG. Для Xiaomi оптимально 192 px или 256 px.
+              </div>
+            </div>
+
+            <div className="color-box">
+              <div className="color-top" style={{ marginBottom: 0 }}>
+                <div>
+                  <span>Обложка preview_icons.jpg и исключения</span>
+                  <div className="sub" style={{ marginTop: 2 }}>
+                    При экспорте автоматически собирается обложка темы 720×1280. Исключено из перекраски: {excludedCount}.
+                  </div>
+                </div>
+                {onOpenDesktopPreview && (
+                  <button
+                    type="button"
+                    className="ui-pill"
+                    disabled={!hasIcons}
+                    onClick={onOpenDesktopPreview}
+                  >
+                    Открыть макет
+                  </button>
+                )}
               </div>
             </div>
 

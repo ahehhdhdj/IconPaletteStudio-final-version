@@ -241,11 +241,15 @@ export function makePaletteSpecKey(paletteSpec: PaletteSpec): string {
     g.useSecondColor && g.secondColor
       ? `1:${g.secondColor[0]},${g.secondColor[1]},${g.secondColor[2]}`
       : '0';
-  return `${paletteSpec.dstBg[0]},${paletteSpec.dstBg[1]},${paletteSpec.dstBg[2]}|${paletteSpec.dstFg[0]},${paletteSpec.dstFg[1]},${paletteSpec.dstFg[2]}|${paletteSpec.mode}|${paletteSpec.invert ? 1 : 0}|${paletteSpec.autoDetectPolarity === false ? 0 : 1}|${paletteSpec.shadow}|${g.enabled ? 1 : 0}|${g.color[0]},${g.color[1]},${g.color[2]}|${g.position}|${g.intensity}|${g.radius}|${g.symbolGlow}|${g.rimGlow}|${g2}|${g.softness ?? 69}|${g.centerFill ?? 0}|${g.offsetX ?? 0}|${g.offsetY ?? 0}|${g.rimThickness ?? 36}|${g.coreBoost ?? 50}|${g.blend ?? 'normal'}`;
+  const oc = paletteSpec.outlineColor;
+  const fx = `${paletteSpec.symbolScale ?? 100}|${paletteSpec.outlineWidth ?? 0}|${oc ? `${oc[0]},${oc[1]},${oc[2]}` : '255,255,255'}|${paletteSpec.shadowBlur ?? 0}|${paletteSpec.shadowOpacity ?? 35}`;
+  return `${paletteSpec.dstBg[0]},${paletteSpec.dstBg[1]},${paletteSpec.dstBg[2]}|${paletteSpec.dstFg[0]},${paletteSpec.dstFg[1]},${paletteSpec.dstFg[2]}|${paletteSpec.mode}|${paletteSpec.invert ? 1 : 0}|${paletteSpec.autoDetectPolarity === false ? 0 : 1}|${paletteSpec.shadow}|${g.enabled ? 1 : 0}|${g.color[0]},${g.color[1]},${g.color[2]}|${g.position}|${g.intensity}|${g.radius}|${g.symbolGlow}|${g.rimGlow}|${g2}|${g.softness ?? 69}|${g.centerFill ?? 0}|${g.offsetX ?? 0}|${g.offsetY ?? 0}|${g.rimThickness ?? 36}|${g.coreBoost ?? 50}|${g.blend ?? 'normal'}|${fx}`;
 }
 
 export function isItemUpToDate(item: IconItem, specKey: string): boolean {
   return (
+    Boolean(item.excluded) ||
+    Boolean(item.customColorApplied) ||
     _customLockedItems.has(item) ||
     (Boolean(item.dstImageData) && _itemSpecKeys.get(item) === specKey)
   );
@@ -561,7 +565,7 @@ export function recolorItemPixels(
   force = false
 ): boolean {
   const specKey = makePaletteSpecKey(paletteSpec);
-  if (_customLockedItems.has(item) && item.dstImageData) {
+  if ((_customLockedItems.has(item) || (item.customColorApplied && !force)) && item.dstImageData) {
     return false;
   }
   if (!force && item.dstImageData && _itemSpecKeys.get(item) === specKey) {
@@ -576,7 +580,7 @@ export function recolorItemPixels(
     item.dst32 = new Uint32Array(item.dstImageData.data.buffer);
   }
 
-  if (item.isMask) {
+  if (item.isMask || item.excluded) {
     item.dst32!.set(item.src32);
     item.recoloredDataUrl = null;
     item.canvasDirty = true;
@@ -1311,11 +1315,106 @@ export function recolorItemPixels(
     }
   }
 
+  applyGlobalIconEffects(item, paletteSpec);
+
   item.recoloredDataUrl = null;
   item.canvasDirty = true;
   item.previewDirty = true;
   _itemSpecKeys.set(item, specKey);
   return true;
+}
+
+let _fxCanvasA: HTMLCanvasElement | null = null;
+let _fxCanvasB: HTMLCanvasElement | null = null;
+
+function ensureScratchCanvas(existing: HTMLCanvasElement | null, w: number, h: number): HTMLCanvasElement {
+  const c = existing || document.createElement('canvas');
+  if (c.width !== w || c.height !== h) {
+    c.width = w;
+    c.height = h;
+  }
+  return c;
+}
+
+function applyGlobalIconEffects(item: IconItem, spec: PaletteSpec): void {
+  const symScale = Math.max(55, Math.min(125, spec.symbolScale ?? 100));
+  const outlineW = Math.max(0, Math.min(8, spec.outlineWidth ?? 0));
+  const shadowBlur = Math.max(0, Math.min(18, spec.shadowBlur ?? 0));
+  const shadowOpacity = Math.max(0, Math.min(80, spec.shadowOpacity ?? 35));
+
+  if (symScale === 100 && outlineW === 0 && shadowBlur === 0) {
+    return;
+  }
+  if (!item.dstImageData || !item.dst32) return;
+
+  const w = item.width;
+  const h = item.height;
+  _fxCanvasA = ensureScratchCanvas(_fxCanvasA, w, h);
+  _fxCanvasB = ensureScratchCanvas(_fxCanvasB, w, h);
+  const ctxA = _fxCanvasA.getContext('2d', { willReadFrequently: true });
+  const ctxB = _fxCanvasB.getContext('2d', { willReadFrequently: true });
+  if (!ctxA || !ctxB) return;
+
+  ctxA.clearRect(0, 0, w, h);
+  ctxA.putImageData(item.dstImageData, 0, 0);
+
+  // 1. Scale inner symbol (or whole icon if transparent / no fgMask)
+  const scaleFactor = symScale / 100;
+  if (symScale !== 100 || shadowBlur > 0) {
+    ctxB.clearRect(0, 0, w, h);
+    if (shadowBlur > 0) {
+      ctxB.save();
+      ctxB.shadowColor = `rgba(0, 0, 0, ${(shadowOpacity / 100).toFixed(3)})`;
+      ctxB.shadowBlur = shadowBlur * (Math.max(w, h) / 192);
+      ctxB.shadowOffsetY = Math.max(1, Math.round((shadowBlur * 0.28) * (Math.max(w, h) / 192)));
+    }
+    const dw = w * scaleFactor;
+    const dh = h * scaleFactor;
+    const dx = (w - dw) / 2;
+    const dy = (h - dh) / 2;
+    ctxB.imageSmoothingEnabled = true;
+    ctxB.imageSmoothingQuality = 'high';
+    ctxB.drawImage(_fxCanvasA, dx, dy, dw, dh);
+    if (shadowBlur > 0) {
+      ctxB.restore();
+    }
+    ctxA.clearRect(0, 0, w, h);
+    ctxA.drawImage(_fxCanvasB, 0, 0);
+  }
+
+  // 2. Crisp rounded outline stroke along visible icon bounds
+  if (outlineW > 0) {
+    const oc = spec.outlineColor ?? [255, 255, 255];
+    const strokeW = Math.max(1, outlineW * (Math.max(w, h) / 192));
+    const tb = item.tileBounds ?? { minX: 0, minY: 0, maxX: w - 1, maxY: h - 1 };
+    const cx = w / 2;
+    const cy = h / 2;
+    const rawBx = cx + (tb.minX - cx) * scaleFactor;
+    const rawBy = cy + (tb.minY - cy) * scaleFactor;
+    const rawBw = (tb.maxX - tb.minX + 1) * scaleFactor;
+    const rawBh = (tb.maxY - tb.minY + 1) * scaleFactor;
+    const bx = Math.max(0, rawBx) + strokeW / 2;
+    const by = Math.max(0, rawBy) + strokeW / 2;
+    const bw = Math.max(4, Math.min(w, rawBw) - strokeW);
+    const bh = Math.max(4, Math.min(h, rawBh) - strokeW);
+    const rr = Math.min(bw, bh) * 0.22;
+
+    ctxA.save();
+    ctxA.strokeStyle = `rgba(${oc[0]}, ${oc[1]}, ${oc[2]}, 0.9)`;
+    ctxA.lineWidth = strokeW;
+    ctxA.beginPath();
+    ctxA.moveTo(bx + rr, by);
+    ctxA.arcTo(bx + bw, by, bx + bw, by + bh, rr);
+    ctxA.arcTo(bx + bw, by + bh, bx, by + bh, rr);
+    ctxA.arcTo(bx, by + bh, bx, by, rr);
+    ctxA.arcTo(bx, by, bx + bw, by, rr);
+    ctxA.closePath();
+    ctxA.stroke();
+    ctxA.restore();
+  }
+
+  const out = ctxA.getImageData(0, 0, w, h);
+  item.dst32.set(new Uint32Array(out.data.buffer));
 }
 
 export function ensureRecoloredCanvas(item: IconItem): HTMLCanvasElement {
@@ -1469,10 +1568,24 @@ function canvasToBlob(
 }
 
 export async function getExportData(
-  item: IconItem
+  item: IconItem,
+  targetSize = 0
 ): Promise<{ fileName: string; mime: string; blob: Blob }> {
   let fmt = exportFormatFor(item.name);
-  const src = ensureRecoloredCanvas(item);
+  const rawSrc = item.excluded ? item.canvas : ensureRecoloredCanvas(item);
+  let src = rawSrc;
+  if (targetSize > 0 && (rawSrc.width !== targetSize || rawSrc.height !== targetSize)) {
+    const resized = document.createElement('canvas');
+    resized.width = targetSize;
+    resized.height = targetSize;
+    const rc = resized.getContext('2d');
+    if (rc) {
+      rc.imageSmoothingEnabled = true;
+      rc.imageSmoothingQuality = 'high';
+      rc.drawImage(rawSrc, 0, 0, targetSize, targetSize);
+      src = resized;
+    }
+  }
   let canvas = src;
   if (fmt.mime === 'image/jpeg') {
     canvas = document.createElement('canvas');

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type JSZip from 'jszip';
 import { BatchPhotoModal } from './components/BatchPhotoModal';
 import { CompareModal } from './components/CompareModal';
+import { DesktopPreviewModal } from './components/DesktopPreviewModal';
 import { Header } from './components/Header';
 import { IconGridPanel } from './components/IconGridPanel';
 import { LiquidGlassTabs } from './components/LiquidGlassTabs';
@@ -20,6 +21,7 @@ import type {
   PolarityMode,
   PresetPalette,
   RecolorMode,
+  SavedUserPreset,
   ShadowMode,
   ThemeMode,
   UiPrefs,
@@ -57,6 +59,12 @@ import {
   PRESET_TRANSFER_VERSION,
   type PresetTransferPayload,
 } from './utils/presetTransfer';
+import {
+  loadSavedPresets,
+  makeSavedPresetId,
+  sanitizeSavedPresetName,
+  saveSavedPresets,
+} from './utils/contrastAndPresets';
 import { applyUiThemeToDocument, resolveIsLightTheme } from './utils/themePresets';
 import { loadWallpaperBlob, saveWallpaperBlob } from './utils/wallpaperStore';
 import {
@@ -105,6 +113,7 @@ const DEFAULT_UI_PREFS: UiPrefs = {
     themeAuthor: '',
     themeDesigner: '',
     wallpaperTarget: 'none',
+    exportSize: 0,
   },
   wallpaper: {
     enabled: true,
@@ -221,6 +230,82 @@ export function App() {
   const [polarity, setPolarity] = useState<PolarityMode>('auto');
   const [shadow, setShadow] = useState<ShadowMode>('neutral');
 
+  const [symbolScale, setSymbolScale] = useState(100);
+  const [outlineWidth, setOutlineWidth] = useState(0);
+  const [outlineColorHex, setOutlineColorHex] = useState('#ffffff');
+  const [shadowBlur, setShadowBlur] = useState(0);
+  const [shadowOpacity, setShadowOpacity] = useState(35);
+
+  const [savedPresets, setSavedPresets] = useState<SavedUserPreset[]>(() => loadSavedPresets());
+
+  interface EditorSnapshot {
+    bgHex: string;
+    fgHex: string;
+    glowEnabled: boolean;
+    glowColorHex: string;
+    glowPosition: GlowPosition;
+    glowIntensity: number;
+    glowRadius: number;
+    symbolGlow: number;
+    rimGlow: number;
+    glowUseSecondColor: boolean;
+    glowSecondColorHex: string;
+    glowSoftness: number;
+    glowCenterFill: number;
+    glowOffsetX: number;
+    glowOffsetY: number;
+    glowRimThickness: number;
+    glowCoreBoost: number;
+    glowBlend: GlowBlendMode;
+    mode: RecolorMode;
+    polarity: PolarityMode;
+    shadow: ShadowMode;
+    symbolScale: number;
+    outlineWidth: number;
+    outlineColorHex: string;
+    shadowBlur: number;
+    shadowOpacity: number;
+  }
+
+  const [historyState, setHistoryState] = useState<{
+    entries: EditorSnapshot[];
+    index: number;
+  }>(() => ({
+    entries: [
+      {
+        bgHex: '#070d29',
+        fgHex: '#eef4ff',
+        glowEnabled: true,
+        glowColorHex: '#265cff',
+        glowPosition: 'bottom',
+        glowIntensity: 88,
+        glowRadius: 85,
+        symbolGlow: 20,
+        rimGlow: 18,
+        glowUseSecondColor: false,
+        glowSecondColorHex: '#06b6d4',
+        glowSoftness: 69,
+        glowCenterFill: 0,
+        glowOffsetX: 0,
+        glowOffsetY: 0,
+        glowRimThickness: 36,
+        glowCoreBoost: 50,
+        glowBlend: 'normal',
+        mode: 'adaptive',
+        polarity: 'auto',
+        shadow: 'neutral',
+        symbolScale: 100,
+        outlineWidth: 0,
+        outlineColorHex: '#ffffff',
+        shadowBlur: 0,
+        shadowOpacity: 35,
+      },
+    ],
+    index: 0,
+  }));
+  const skipHistoryRef = useRef(false);
+  const historyTimerRef = useRef<number | null>(null);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [gridClass, setGridClass] = useState<GridBg>('bg-checker');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -263,6 +348,7 @@ export function App() {
   const mtzWallpaperBlobRef = useRef<Blob | null>(null);
 
   const [batchPhotoOpen, setBatchPhotoOpen] = useState(false);
+  const [desktopPreviewOpen, setDesktopPreviewOpen] = useState(false);
   const [wallpaperMatchOpen, setWallpaperMatchOpen] = useState(false);
   const [presetTransferOpen, setPresetTransferOpen] = useState(false);
   const [batchPhotoImg, setBatchPhotoImg] = useState<HTMLImageElement | null>(null);
@@ -342,6 +428,11 @@ export function App() {
       glowRimThickness?: number;
       glowCoreBoost?: number;
       glowBlend?: GlowBlendMode;
+      symbolScale?: number;
+      outlineWidth?: number;
+      outlineColorHex?: string;
+      shadowBlur?: number;
+      shadowOpacity?: number;
     }): PaletteSpec => ({
       dstBg: hexToRgb(overrides?.bgHex ?? bgHex),
       dstFg: hexToRgb(overrides?.fgHex ?? fgHex),
@@ -367,6 +458,11 @@ export function App() {
         coreBoost: overrides?.glowCoreBoost ?? glowCoreBoost,
         blend: overrides?.glowBlend ?? glowBlend,
       },
+      symbolScale: overrides?.symbolScale ?? symbolScale,
+      outlineWidth: overrides?.outlineWidth ?? outlineWidth,
+      outlineColor: hexToRgb(overrides?.outlineColorHex ?? outlineColorHex),
+      shadowBlur: overrides?.shadowBlur ?? shadowBlur,
+      shadowOpacity: overrides?.shadowOpacity ?? shadowOpacity,
     }),
     [
       bgHex,
@@ -391,8 +487,167 @@ export function App() {
       glowRimThickness,
       glowCoreBoost,
       glowBlend,
+      symbolScale,
+      outlineWidth,
+      outlineColorHex,
+      shadowBlur,
+      shadowOpacity,
     ]
   );
+
+  // Track Undo/Redo history snapshots (debounced so dragging sliders stays smooth)
+  useEffect(() => {
+    if (skipHistoryRef.current) {
+      skipHistoryRef.current = false;
+      return;
+    }
+    const snap: EditorSnapshot = {
+      bgHex,
+      fgHex,
+      glowEnabled,
+      glowColorHex,
+      glowPosition,
+      glowIntensity,
+      glowRadius,
+      symbolGlow,
+      rimGlow,
+      glowUseSecondColor,
+      glowSecondColorHex,
+      glowSoftness,
+      glowCenterFill,
+      glowOffsetX,
+      glowOffsetY,
+      glowRimThickness,
+      glowCoreBoost,
+      glowBlend,
+      mode,
+      polarity,
+      shadow,
+      symbolScale,
+      outlineWidth,
+      outlineColorHex,
+      shadowBlur,
+      shadowOpacity,
+    };
+    const key = JSON.stringify(snap);
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+    }
+    historyTimerRef.current = window.setTimeout(() => {
+      historyTimerRef.current = null;
+      setHistoryState((prev) => {
+        const cur = prev.entries[prev.index];
+        if (cur && JSON.stringify(cur) === key) return prev;
+        const base = prev.entries.slice(0, prev.index + 1);
+        base.push(snap);
+        const trimmed = base.length > 30 ? base.slice(base.length - 30) : base;
+        return { entries: trimmed, index: trimmed.length - 1 };
+      });
+    }, 280);
+    return () => {
+      if (historyTimerRef.current !== null) {
+        window.clearTimeout(historyTimerRef.current);
+        historyTimerRef.current = null;
+      }
+    };
+  }, [
+    bgHex,
+    fgHex,
+    glowEnabled,
+    glowColorHex,
+    glowPosition,
+    glowIntensity,
+    glowRadius,
+    symbolGlow,
+    rimGlow,
+    glowUseSecondColor,
+    glowSecondColorHex,
+    glowSoftness,
+    glowCenterFill,
+    glowOffsetX,
+    glowOffsetY,
+    glowRimThickness,
+    glowCoreBoost,
+    glowBlend,
+    mode,
+    polarity,
+    shadow,
+    symbolScale,
+    outlineWidth,
+    outlineColorHex,
+    shadowBlur,
+    shadowOpacity,
+  ]);
+
+  const applySnapshot = useCallback((snap: EditorSnapshot) => {
+    skipHistoryRef.current = true;
+    setBgHex(snap.bgHex);
+    setBgText(snap.bgHex);
+    setFgHex(snap.fgHex);
+    setFgText(snap.fgHex);
+    setGlowEnabled(snap.glowEnabled);
+    setGlowColorHex(snap.glowColorHex);
+    setGlowColorText(snap.glowColorHex);
+    setGlowPosition(snap.glowPosition);
+    setGlowIntensity(snap.glowIntensity);
+    setGlowRadius(snap.glowRadius);
+    setSymbolGlow(snap.symbolGlow);
+    setRimGlow(snap.rimGlow);
+    setGlowUseSecondColor(snap.glowUseSecondColor);
+    setGlowSecondColorHex(snap.glowSecondColorHex);
+    setGlowSecondColorText(snap.glowSecondColorHex);
+    setGlowSoftness(snap.glowSoftness);
+    setGlowCenterFill(snap.glowCenterFill);
+    setGlowOffsetX(snap.glowOffsetX);
+    setGlowOffsetY(snap.glowOffsetY);
+    setGlowRimThickness(snap.glowRimThickness);
+    setGlowCoreBoost(snap.glowCoreBoost);
+    setGlowBlend(snap.glowBlend);
+    setMode(snap.mode);
+    setPolarity(snap.polarity);
+    setShadow(snap.shadow);
+    setSymbolScale(snap.symbolScale);
+    setOutlineWidth(snap.outlineWidth);
+    setOutlineColorHex(snap.outlineColorHex);
+    setShadowBlur(snap.shadowBlur);
+    setShadowOpacity(snap.shadowOpacity);
+  }, []);
+
+  const historyStateRef = useRef(historyState);
+  historyStateRef.current = historyState;
+
+  const handleUndo = useCallback(() => {
+    const cur = historyStateRef.current;
+    if (cur.index <= 0) return;
+    const nextIndex = cur.index - 1;
+    applySnapshot(cur.entries[nextIndex]);
+    setHistoryState({ entries: cur.entries, index: nextIndex });
+  }, [applySnapshot]);
+
+  const handleRedo = useCallback(() => {
+    const cur = historyStateRef.current;
+    if (cur.index >= cur.entries.length - 1) return;
+    const nextIndex = cur.index + 1;
+    applySnapshot(cur.entries[nextIndex]);
+    setHistoryState({ entries: cur.entries, index: nextIndex });
+  }, [applySnapshot]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo]);
 
   const cancelBackgroundFlush = useCallback(() => {
     if (bgFlushTimerRef.current !== null) {
@@ -468,6 +723,9 @@ export function App() {
         }
       } else {
         for (let i = 0; i < targetItems.length; i++) {
+          if (force) {
+            targetItems[i].customColorApplied = false;
+          }
           recolorItemPixels(targetItems[i], spec, force);
         }
         processed = targetItems.length;
@@ -606,6 +864,106 @@ export function App() {
     setGlowRimThickness(36);
     setGlowCoreBoost(50);
     setGlowBlend('normal');
+  };
+
+  const handleResetEffects = () => {
+    setSymbolScale(100);
+    setOutlineWidth(0);
+    setOutlineColorHex('#ffffff');
+    setShadowBlur(0);
+    setShadowOpacity(35);
+  };
+
+  const handleSaveUserPreset = (rawName: string) => {
+    const cleanName = sanitizeSavedPresetName(rawName);
+    const next: SavedUserPreset = {
+      id: makeSavedPresetId(),
+      name: cleanName,
+      bg: normalizeHex(bgHex) || bgHex,
+      fg: normalizeHex(fgHex) || fgHex,
+      mode,
+      polarity,
+      shadow,
+      glow: {
+        enabled: glowEnabled,
+        color: normalizeHex(glowColorHex) || glowColorHex,
+        position: glowPosition,
+        intensity: glowIntensity,
+        radius: glowRadius,
+        symbolGlow,
+        rimGlow,
+        useSecondColor: glowUseSecondColor,
+        secondColor: normalizeHex(glowSecondColorHex) || glowSecondColorHex,
+        softness: glowSoftness,
+        centerFill: glowCenterFill,
+        offsetX: glowOffsetX,
+        offsetY: glowOffsetY,
+        rimThickness: glowRimThickness,
+        coreBoost: glowCoreBoost,
+        blend: glowBlend,
+      },
+      symbolScale,
+      outlineWidth,
+      outlineColor: normalizeHex(outlineColorHex) || outlineColorHex,
+      shadowBlur,
+      shadowOpacity,
+    };
+    setSavedPresets((prev) => {
+      const updated = [next, ...prev].slice(0, 30);
+      saveSavedPresets(updated);
+      return updated;
+    });
+    setStatusText(`Пресет сохранён: ${cleanName}`);
+  };
+
+  const handleApplyUserPreset = (preset: SavedUserPreset) => {
+    const nBg = normalizeHex(preset.bg) || preset.bg;
+    const nFg = normalizeHex(preset.fg) || preset.fg;
+    const nGlow = normalizeHex(preset.glow.color) || preset.glow.color;
+    const nSecond = normalizeHex(preset.glow.secondColor) || preset.glow.secondColor;
+    const nOutline = preset.outlineColor
+      ? normalizeHex(preset.outlineColor) || preset.outlineColor
+      : '#ffffff';
+
+    setBgHex(nBg);
+    setBgText(nBg);
+    setFgHex(nFg);
+    setFgText(nFg);
+    setMode(preset.mode);
+    setPolarity(preset.polarity);
+    setShadow(preset.shadow);
+    setGlowEnabled(preset.glow.enabled);
+    setGlowColorHex(nGlow);
+    setGlowColorText(nGlow);
+    setGlowPosition(preset.glow.position);
+    setGlowIntensity(preset.glow.intensity);
+    setGlowRadius(preset.glow.radius);
+    setSymbolGlow(preset.glow.symbolGlow);
+    setRimGlow(preset.glow.rimGlow);
+    setGlowUseSecondColor(preset.glow.useSecondColor);
+    setGlowSecondColorHex(nSecond);
+    setGlowSecondColorText(nSecond);
+    setGlowSoftness(preset.glow.softness);
+    setGlowCenterFill(preset.glow.centerFill);
+    setGlowOffsetX(preset.glow.offsetX);
+    setGlowOffsetY(preset.glow.offsetY);
+    setGlowRimThickness(preset.glow.rimThickness);
+    setGlowCoreBoost(preset.glow.coreBoost);
+    setGlowBlend(preset.glow.blend);
+    setSymbolScale(preset.symbolScale ?? 100);
+    setOutlineWidth(preset.outlineWidth ?? 0);
+    setOutlineColorHex(nOutline);
+    setShadowBlur(preset.shadowBlur ?? 0);
+    setShadowOpacity(preset.shadowOpacity ?? 35);
+    setStatusText(`Применён пресет: ${preset.name}`);
+  };
+
+  const handleDeleteUserPreset = (id: string) => {
+    setSavedPresets((prev) => {
+      const updated = prev.filter((p) => p.id !== id);
+      saveSavedPresets(updated);
+      return updated;
+    });
   };
 
   const handleApplyPreset = (preset: PresetPalette, applyToAll = false) => {
@@ -974,7 +1332,8 @@ export function App() {
 
   const handleDownloadSingle = async (item: IconItem) => {
     ensureItemRecolored(item);
-    const exp = await getExportData(item);
+    const exportSize = uiPrefs.mtzExport.exportSize ?? 0;
+    const exp = await getExportData(item, exportSize);
     await deliverFile(exp.fileName, exp.mime, exp.blob);
   };
 
@@ -1023,7 +1382,7 @@ export function App() {
         for (let i = 0; i < current.length; i++) {
           const item = current[i];
           try {
-            const exp = await getExportData(item);
+            const exp = await getExportData(item, uiPrefs.mtzExport.exportSize ?? 0);
             const targetName = uniqueExportName(exp.fileName, usedNames);
             await saveBlobToNativeFolder(
               treeUri,
@@ -1059,7 +1418,7 @@ export function App() {
       for (let i = 0; i < current.length; i++) {
         const item = current[i];
         try {
-          const exp = await getExportData(item);
+          const exp = await getExportData(item, uiPrefs.mtzExport.exportSize ?? 0);
           const targetName = uniqueExportName(exp.fileName, usedNames);
           await writeBlobToWebDirectory(
             webMtzDirHandleRef.current,
@@ -1085,15 +1444,16 @@ export function App() {
     }
 
     // 3. Single-icon download directly; multiple icons pack into ONE ZIP so browsers/Share never drop files
+    const exportSize = uiPrefs.mtzExport.exportSize ?? 0;
     if (current.length === 1) {
-      const exp = await getExportData(current[0]);
+      const exp = await getExportData(current[0], exportSize);
       await deliverFile(exp.fileName, exp.mime, exp.blob);
       setStatusText(`Скачана иконка: ${exp.fileName}`);
       return;
     }
 
     setStatusText(`Упаковка всех иконок (${current.length}) в один архив...`);
-    const zipBlob = await buildZipArchive(current, (msg) => setStatusText(msg));
+    const zipBlob = await buildZipArchive(current, (msg) => setStatusText(msg), exportSize);
     await deliverFile('recolored_icons.zip', 'application/zip', zipBlob);
     setStatusText(`Все иконки (${current.length}) сохранены одним архивом recolored_icons.zip`);
   };
@@ -1105,7 +1465,8 @@ export function App() {
       return;
     }
     ensureAllItemsRecolored(current);
-    const blob = await buildZipArchive(current, (msg) => setStatusText(msg));
+    const exportSize = uiPrefs.mtzExport.exportSize ?? 0;
+    const blob = await buildZipArchive(current, (msg) => setStatusText(msg), exportSize);
     await deliverFile('recolored_icons.zip', 'application/zip', blob);
     setStatusText(`ZIP готов (${current.length} иконок)`);
   };
@@ -1149,6 +1510,9 @@ export function App() {
           globalAutoTheme,
           paletteSpec,
           iconShape: uiPrefs.shape,
+          exportSize: uiPrefs.mtzExport.exportSize ?? 0,
+          bgHex,
+          fgHex,
           onProgress: (msg) => setStatusText(msg),
         }
       );
@@ -1299,6 +1663,8 @@ export function App() {
   const handleResetIcon = useCallback(
     (item: IconItem) => {
       if (!resetIconToOriginal(item)) return;
+      item.excluded = false;
+      item.customColorApplied = false;
       const spec = latestSpecRef.current ?? buildSpec();
       latestSpecRef.current = spec;
       recolorItemPixels(item, spec, true);
@@ -1306,6 +1672,103 @@ export function App() {
       setStatusText(`Восстановлен оригинал: ${item.name}`);
     },
     [buildSpec]
+  );
+
+  const handleToggleExcluded = useCallback(
+    (item: IconItem) => {
+      item.excluded = !item.excluded;
+      item.previewDirty = true;
+      const spec = latestSpecRef.current ?? buildSpec();
+      latestSpecRef.current = spec;
+      recolorItemPixels(item, spec, true);
+      setRenderSeq((s) => s + 1);
+      setStatusText(
+        item.excluded
+          ? `Исключена из MTZ (останется оригинал): ${item.name}`
+          : `Возвращена в перекраску MTZ: ${item.name}`
+      );
+    },
+    [buildSpec]
+  );
+
+  const handleBulkRecolor = useCallback(
+    (ids: string[]) => {
+      if (!ids.length) return;
+      const idSet = new Set(ids);
+      const spec = buildSpec();
+      let count = 0;
+      for (const item of itemsRef.current) {
+        if (!idSet.has(item.id)) continue;
+        item.excluded = false;
+        item.customColorApplied = true;
+        recolorItemPixels(item, spec, true);
+        count++;
+      }
+      setRenderSeq((s) => s + 1);
+      setStatusText(`Покрашено выбранных иконок: ${count}`);
+    },
+    [buildSpec]
+  );
+
+  const handleBulkSetExcluded = useCallback(
+    (ids: string[], excluded: boolean) => {
+      if (!ids.length) return;
+      const idSet = new Set(ids);
+      const spec = latestSpecRef.current ?? buildSpec();
+      latestSpecRef.current = spec;
+      let count = 0;
+      for (const item of itemsRef.current) {
+        if (!idSet.has(item.id)) continue;
+        item.excluded = excluded;
+        item.previewDirty = true;
+        recolorItemPixels(item, spec, true);
+        count++;
+      }
+      setRenderSeq((s) => s + 1);
+      setStatusText(
+        excluded
+          ? `В исключения MTZ добавлено: ${count}`
+          : `Возвращено в перекраску MTZ: ${count}`
+      );
+    },
+    [buildSpec]
+  );
+
+  const handleBulkReset = useCallback(
+    (ids: string[]) => {
+      if (!ids.length) return;
+      const idSet = new Set(ids);
+      const spec = latestSpecRef.current ?? buildSpec();
+      latestSpecRef.current = spec;
+      let count = 0;
+      for (const item of itemsRef.current) {
+        if (!idSet.has(item.id)) continue;
+        item.excluded = false;
+        item.customColorApplied = false;
+        resetIconToOriginal(item);
+        recolorItemPixels(item, spec, true);
+        count++;
+      }
+      setRenderSeq((s) => s + 1);
+      setStatusText(`Сброшено выбранных иконок: ${count}`);
+    },
+    [buildSpec]
+  );
+
+  const handleBulkDelete = useCallback(
+    (ids: string[]) => {
+      if (!ids.length) return;
+      const idSet = new Set(ids);
+      const nextList = itemsRef.current.filter((x) => !idSet.has(x.id));
+      const removed = itemsRef.current.length - nextList.length;
+      if (selectedId && idSet.has(selectedId)) {
+        setSelectedId(null);
+      }
+      setItems(nextList);
+      setRenderSeq((s) => s + 1);
+      setStatusText(`Удалено иконок: ${removed} (осталось: ${nextList.length})`);
+    },
+    [selectedId]
   );
 
   const handlePickBatchPhoto = useCallback((file: File) => {
@@ -1481,7 +1944,9 @@ export function App() {
           onOpenPresetTransfer={() => setPresetTransferOpen(true)}
           hasIcons={items.length > 0}
           iconCount={items.length}
+          excludedCount={items.filter((x) => x.excluded).length}
           statusText={statusText}
+          onOpenDesktopPreview={() => setDesktopPreviewOpen(true)}
         />
       ) : (
         <main>
@@ -1561,6 +2026,25 @@ export function App() {
             }}
             onOpenWallpaperMatch={() => setWallpaperMatchOpen(true)}
             onOpenPresetTransfer={() => setPresetTransferOpen(true)}
+            canUndo={historyState.index > 0}
+            canRedo={historyState.index < historyState.entries.length - 1}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            symbolScale={symbolScale}
+            onSymbolScaleChange={setSymbolScale}
+            outlineWidth={outlineWidth}
+            onOutlineWidthChange={setOutlineWidth}
+            outlineColorHex={outlineColorHex}
+            onOutlineColorChange={setOutlineColorHex}
+            shadowBlur={shadowBlur}
+            onShadowBlurChange={setShadowBlur}
+            shadowOpacity={shadowOpacity}
+            onShadowOpacityChange={setShadowOpacity}
+            onResetEffects={handleResetEffects}
+            savedPresets={savedPresets}
+            onSaveUserPreset={handleSaveUserPreset}
+            onApplyUserPreset={handleApplyUserPreset}
+            onDeleteUserPreset={handleDeleteUserPreset}
           />
 
           <IconGridPanel
@@ -1591,6 +2075,11 @@ export function App() {
               }
               setBatchPhotoOpen(true);
             }}
+            onOpenDesktopPreview={() => setDesktopPreviewOpen(true)}
+            onBulkRecolor={handleBulkRecolor}
+            onBulkSetExcluded={handleBulkSetExcluded}
+            onBulkReset={handleBulkReset}
+            onBulkDelete={handleBulkDelete}
           />
         </main>
       )}
@@ -1605,6 +2094,18 @@ export function App() {
         onDownload={handleDownloadSingle}
         onApplyCustomImage={handleApplyCustomImage}
         onResetIcon={handleResetIcon}
+        onToggleExcluded={handleToggleExcluded}
+      />
+
+      <DesktopPreviewModal
+        open={desktopPreviewOpen}
+        items={items}
+        shape={uiPrefs.shape}
+        wallpaperUrl={wallpaperUrl}
+        themeTitle={uiPrefs.mtzExport.themeTitle}
+        bgHex={bgHex}
+        fgHex={fgHex}
+        onClose={() => setDesktopPreviewOpen(false)}
       />
 
       <BatchPhotoModal

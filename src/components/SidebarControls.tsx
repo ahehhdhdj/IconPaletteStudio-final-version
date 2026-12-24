@@ -7,9 +7,11 @@ import type {
   PolarityMode,
   PresetPalette,
   RecolorMode,
+  SavedUserPreset,
   ShadowMode,
   UiPrefs,
 } from '../types/icon';
+import { getContrastRatio, suggestContrastFix } from '../utils/contrastAndPresets';
 import { normalizeHex } from '../utils/recolorEngine';
 import { initScrollGuard, isScrollActiveOrFast } from '../utils/scrollGuard';
 import { QUICK_THEMES } from '../utils/themePresets';
@@ -429,6 +431,26 @@ interface SidebarControlsProps {
   onPreviewNext: () => void;
   onOpenWallpaperMatch: () => void;
   onOpenPresetTransfer: () => void;
+  // New features: Undo/Redo, global effects, saved presets
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  symbolScale: number;
+  onSymbolScaleChange: (val: number) => void;
+  outlineWidth: number;
+  onOutlineWidthChange: (val: number) => void;
+  outlineColorHex: string;
+  onOutlineColorChange: (hex: string) => void;
+  shadowBlur: number;
+  onShadowBlurChange: (val: number) => void;
+  shadowOpacity: number;
+  onShadowOpacityChange: (val: number) => void;
+  onResetEffects: () => void;
+  savedPresets: SavedUserPreset[];
+  onSaveUserPreset: (name: string) => void;
+  onApplyUserPreset: (preset: SavedUserPreset) => void;
+  onDeleteUserPreset: (id: string) => void;
 }
 
 export const SidebarControls: React.FC<SidebarControlsProps> = ({
@@ -501,9 +523,34 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
   onPreviewNext,
   onOpenWallpaperMatch,
   onOpenPresetTransfer,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+  symbolScale,
+  onSymbolScaleChange,
+  outlineWidth,
+  onOutlineWidthChange,
+  outlineColorHex,
+  onOutlineColorChange,
+  shadowBlur,
+  onShadowBlurChange,
+  shadowOpacity,
+  onShadowOpacityChange,
+  onResetEffects,
+  savedPresets,
+  onSaveUserPreset,
+  onApplyUserPreset,
+  onDeleteUserPreset,
 }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const [glowAdvOpen, setGlowAdvOpen] = useState(false);
+  const [fxOpen, setFxOpen] = useState(false);
+  const [newPresetName, setNewPresetName] = useState('');
+
+  const contrastRatio = getContrastRatio(bgHex, fgHex);
+  const isLowContrast = contrastRatio < 3;
+  const isMidContrast = contrastRatio >= 3 && contrastRatio < 4.5;
 
   // Invisible scroll-velocity & vertical-swipe guard against accidental touch edits
   const rangeTouchRef = useRef<{
@@ -767,13 +814,59 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
         <div className="card-title" style={{ margin: 0 }}>
           Целевая палитра
         </div>
-        <button
-          type="button"
-          className="ui-pill"
-          onClick={onOpenWallpaperMatch}
-        >
-          Под обои
-        </button>
+        <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+          <button
+            type="button"
+            className="ui-pill"
+            style={{ padding: '5px 8px' }}
+            disabled={!canUndo}
+            title="Отменить (Ctrl+Z)"
+            onClick={onUndo}
+          >
+            ↩
+          </button>
+          <button
+            type="button"
+            className="ui-pill"
+            style={{ padding: '5px 8px' }}
+            disabled={!canRedo}
+            title="Повторить (Ctrl+Shift+Z)"
+            onClick={onRedo}
+          >
+            ↪
+          </button>
+          <button
+            type="button"
+            className="ui-pill"
+            onClick={onOpenWallpaperMatch}
+          >
+            Под обои
+          </button>
+        </div>
+      </div>
+
+      <div className={`contrast-bar${isLowContrast ? ' is-warn' : ''}`}>
+        <span className="contrast-text">
+          Контраст: <strong>{contrastRatio.toFixed(1)}:1</strong>{' '}
+          {isLowContrast
+            ? '· низкий, значок может сливаться'
+            : isMidContrast
+              ? '· нормальный'
+              : '· отличный'}
+        </span>
+        {isLowContrast && (
+          <button
+            type="button"
+            className="ui-pill"
+            style={{ padding: '4px 9px', fontSize: 11 }}
+            onClick={() => {
+              const fixed = suggestContrastFix(bgHex, fgHex);
+              onFgPickerChange(fixed);
+            }}
+          >
+            Исправить
+          </button>
+        )}
       </div>
 
       <div className="color-box">
@@ -1113,6 +1206,108 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
         )}
       </div>
 
+      <div className="color-box">
+        <div
+          className="color-top"
+          style={{ marginBottom: fxOpen ? 10 : 0 }}
+        >
+          <span>Масштаб, обводка и тень</span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            {(symbolScale !== 100 || outlineWidth > 0 || shadowBlur > 0) && (
+              <button
+                type="button"
+                className="ui-pill"
+                onClick={onResetEffects}
+              >
+                Сброс
+              </button>
+            )}
+            <button
+              type="button"
+              className={`ui-pill${fxOpen ? ' active' : ''}`}
+              onClick={() => setFxOpen((v) => !v)}
+            >
+              {fxOpen ? 'Скрыть' : 'Настроить'}
+            </button>
+          </div>
+        </div>
+
+        {fxOpen && (
+          <div className="glow-sliders" style={{ marginTop: 4 }}>
+            <div className="glow-slider-row">
+              <div className="glow-slider-head">
+                <span>Масштаб иконки</span>
+                <span className="glow-slider-val">{symbolScale}%</span>
+              </div>
+              <input
+                type="range"
+                min={55}
+                max={125}
+                value={symbolScale}
+                onChange={(e) => onSymbolScaleChange(Number(e.target.value))}
+              />
+            </div>
+
+            <div className="glow-slider-row">
+              <div className="glow-slider-head">
+                <span>Толщина обводки</span>
+                <span className="glow-slider-val">{outlineWidth} px</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={8}
+                step={0.5}
+                value={outlineWidth}
+                onChange={(e) => onOutlineWidthChange(Number(e.target.value))}
+              />
+            </div>
+
+            {outlineWidth > 0 && (
+              <div className="color-controls" style={{ marginTop: 2 }}>
+                <input
+                  type="color"
+                  value={outlineColorHex}
+                  onChange={(e) => onOutlineColorChange(e.target.value)}
+                  aria-label="Цвет обводки"
+                />
+                <span className="sub">Цвет контура: {outlineColorHex}</span>
+              </div>
+            )}
+
+            <div className="glow-slider-row">
+              <div className="glow-slider-head">
+                <span>Мягкая тень</span>
+                <span className="glow-slider-val">{shadowBlur} px</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={18}
+                value={shadowBlur}
+                onChange={(e) => onShadowBlurChange(Number(e.target.value))}
+              />
+            </div>
+
+            {shadowBlur > 0 && (
+              <div className="glow-slider-row">
+                <div className="glow-slider-head">
+                  <span>Плотность тени</span>
+                  <span className="glow-slider-val">{shadowOpacity}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={5}
+                  max={80}
+                  value={shadowOpacity}
+                  onChange={(e) => onShadowOpacityChange(Number(e.target.value))}
+                />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       <div className="btn-row" style={{ marginBottom: 10 }}>
         <button type="button" className="primary" style={{ flex: 1 }} onClick={onRecolorNow}>
           Окрасить PNG
@@ -1188,6 +1383,71 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
             {p.label}
           </button>
         ))}
+      </div>
+
+      <div className="color-box" style={{ marginTop: 12, marginBottom: 0 }}>
+        <div className="color-top" style={{ marginBottom: 8 }}>
+          <span>Мои сохранённые пресеты ({savedPresets.length})</span>
+        </div>
+        <div className="saved-preset-form">
+          <input
+            type="text"
+            value={newPresetName}
+            maxLength={32}
+            placeholder="Название пресета..."
+            onChange={(e) => setNewPresetName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && newPresetName.trim()) {
+                onSaveUserPreset(newPresetName);
+                setNewPresetName('');
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="ui-pill primary"
+            onClick={() => {
+              onSaveUserPreset(newPresetName);
+              setNewPresetName('');
+            }}
+          >
+            Сохранить
+          </button>
+        </div>
+
+        {savedPresets.length > 0 && (
+          <div className="presets" style={{ marginTop: 8, marginBottom: 0 }}>
+            {savedPresets.map((up) => (
+              <div key={up.id} className="saved-preset-item">
+                <button
+                  type="button"
+                  className="preset-btn saved-preset-apply"
+                  onClick={() => onApplyUserPreset(up)}
+                >
+                  <span
+                    className="swatch"
+                    style={{
+                      background: up.glow?.enabled
+                        ? `radial-gradient(circle at 50% 85%, ${up.glow.color} 0%, ${up.bg} 72%), ${up.fg}`
+                        : `linear-gradient(135deg, ${up.bg} 50%, ${up.fg} 50%)`,
+                    }}
+                  />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {up.name}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="saved-preset-del"
+                  title="Удалить пресет"
+                  onClick={() => onDeleteUserPreset(up.id)}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="status">{statusText}</div>
