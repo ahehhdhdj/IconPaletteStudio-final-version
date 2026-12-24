@@ -1,7 +1,6 @@
 import React, { useRef } from 'react';
 import type {
   DayThemePresetId,
-  HonorThemeFormat,
   IconShape,
   MtzGlobalThemeMode,
   MtzWallpaperTarget,
@@ -20,14 +19,12 @@ import {
 } from '../utils/themePresets';
 
 interface SettingsPanelProps {
-  section: 'mtz' | 'honor' | 'settings';
+  section: 'mtz' | 'settings';
   uiPrefs: UiPrefs;
   onUpdateUiPrefs: (patch: Partial<UiPrefs>) => void;
   onPickMtzFolder: () => void;
   onClearMtzFolder: () => void;
   onExportMtzNow: () => void;
-  onExportHonorNow: () => void;
-  onCopyMtzToHonor: () => void;
   wallpaperUrl: string | null;
   onUploadWallpaper: (file: File) => void;
   onClearWallpaper: () => void;
@@ -35,14 +32,6 @@ interface SettingsPanelProps {
   mtzWallpaperName: string;
   onUploadMtzWallpaper: (file: File) => void;
   onClearMtzWallpaper: () => void;
-  honorWallpaperUrl: string | null;
-  honorWallpaperName: string;
-  onUploadHonorWallpaper: (file: File) => void;
-  onClearHonorWallpaper: () => void;
-  honorTemplateName: string;
-  honorTemplateCount: number;
-  onUploadHonorTemplate: (file: File) => void;
-  onClearHonorTemplate: () => void;
   onOpenWallpaperMatch: () => void;
   onOpenPresetTransfer: () => void;
   hasIcons: boolean;
@@ -85,8 +74,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onPickMtzFolder,
   onClearMtzFolder,
   onExportMtzNow,
-  onExportHonorNow,
-  onCopyMtzToHonor,
   wallpaperUrl,
   onUploadWallpaper,
   onClearWallpaper,
@@ -94,14 +81,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   mtzWallpaperName,
   onUploadMtzWallpaper,
   onClearMtzWallpaper,
-  honorWallpaperUrl,
-  honorWallpaperName,
-  onUploadHonorWallpaper,
-  onClearHonorWallpaper,
-  honorTemplateName,
-  honorTemplateCount,
-  onUploadHonorTemplate,
-  onClearHonorTemplate,
   onOpenWallpaperMatch,
   onOpenPresetTransfer,
   hasIcons,
@@ -110,14 +89,12 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 }) => {
   const wallpaperInputRef = useRef<HTMLInputElement>(null);
   const mtzWallpaperInputRef = useRef<HTMLInputElement>(null);
-  const honorWallpaperInputRef = useRef<HTMLInputElement>(null);
-  const honorTemplateInputRef = useRef<HTMLInputElement>(null);
 
   const nativeAndroid = isNativeAndroid();
   const webDirSupported = supportsWebDirectorySavePicker();
   const folderSelectionSupported = nativeAndroid || webDirSupported;
 
-  const { mtzExport, honorExport, themeVariants, themeMode, wallpaper } = uiPrefs;
+  const { mtzExport, themeVariants, themeMode, wallpaper } = uiPrefs;
   const hasSelectedFolder = Boolean(mtzExport.folderName);
 
   const mtzWpTarget: MtzWallpaperTarget = mtzExport.wallpaperTarget ?? 'none';
@@ -126,17 +103,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const effectiveMtzWpUrl = mtzWallpaperUrl || wallpaperUrl;
   const effectiveMtzWpLabel = mtzWallpaperUrl
     ? mtzWallpaperName || 'Обои для MTZ'
-    : wallpaperUrl
-      ? `Из фона приложения${wallpaper.fileName ? ` · ${wallpaper.fileName}` : ''}`
-      : '';
-
-  const honorFormat: HonorThemeFormat = honorExport.format === 'hwt' ? 'hwt' : 'hnt';
-  const honorTemplateLayers = honorExport.includeTemplateLayers !== false;
-  const honorWpTarget: MtzWallpaperTarget = honorExport.wallpaperTarget ?? 'none';
-  const canExportHonor = hasIcons || honorTemplateLayers;
-  const effectiveHonorWpUrl = honorWallpaperUrl || wallpaperUrl;
-  const effectiveHonorWpLabel = honorWallpaperUrl
-    ? honorWallpaperName || 'Обои для Honor'
     : wallpaperUrl
       ? `Из фона приложения${wallpaper.fileName ? ` · ${wallpaper.fileName}` : ''}`
       : '';
@@ -233,22 +199,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
       onUpdateUiPrefs({
         mtzExport: {
           ...mtzExport,
-          fileName: normalized,
-        },
-      });
-    }
-  };
-
-  const handleHonorFileNameBlur = () => {
-    const cleaned = (honorExport.fileName || '')
-      .replace(/[\\/:*?"<>|]/g, '_')
-      .trim();
-    const base = cleaned.replace(/\.(hnt|hwt|mtz)$/i, '');
-    const normalized = `${base || 'recolored_theme'}.${honorFormat}`;
-    if (normalized !== honorExport.fileName) {
-      onUpdateUiPrefs({
-        honorExport: {
-          ...honorExport,
           fileName: normalized,
         },
       });
@@ -573,337 +523,6 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   : mtzGlobalMode !== 'off'
                     ? 'Сохранить MTZ (автоперекрас всех иконок)'
                     : 'Сначала загрузите иконки или включите автоперекрас'}
-              </button>
-            </div>
-
-            {statusText && <div className="status">{statusText}</div>}
-          </div>
-        </div>
-      </section>
-    );
-  }
-
-  if (section === 'honor') {
-    return (
-      <section className="settings-shell" aria-label="Настройки темы Honor">
-        <div className="settings-grid settings-grid-single">
-          <div className="card">
-            <div className="card-title-row">
-              <div className="card-title" style={{ marginBottom: 0 }}>
-                Тема Honor (MagicOS .hnt / .hwt)
-              </div>
-              <button type="button" onClick={onCopyMtzToHonor}>
-                Скопировать из MTZ
-              </button>
-            </div>
-
-            {renderFolderBlock('Папка назначения')}
-
-            <div className="color-box">
-              <div className="color-top">
-                <span>Базовый шаблон Honor (.hwt / .hnt)</span>
-              </div>
-              <div className="settings-path-box">
-                {honorTemplateName
-                  ? `${honorTemplateName} (файлов: ${honorTemplateCount})`
-                  : 'Не выбран — создаётся базовый архив с description.xml, icons, preview/ и unlock/theme.xml'}
-              </div>
-              <div className="btn-row" style={{ marginTop: 10 }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (honorTemplateInputRef.current) {
-                      honorTemplateInputRef.current.value = '';
-                      honorTemplateInputRef.current.click();
-                    }
-                  }}
-                >
-                  {honorTemplateName ? 'Заменить шаблон' : 'Загрузить шаблон (.hwt / .hnt)'}
-                </button>
-                <input
-                  ref={honorTemplateInputRef}
-                  type="file"
-                  accept=".hwt,.hnt,application/zip,application/octet-stream"
-                  style={{ display: 'none' }}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) onUploadHonorTemplate(file);
-                  }}
-                />
-                {honorTemplateName && (
-                  <button type="button" onClick={onClearHonorTemplate}>
-                    Убрать
-                  </button>
-                )}
-              </div>
-              <div className="sub" style={{ marginTop: 6 }}>
-                Загрузите готовую тему (например, jeans.hwt), чтобы сохранить все её системные модули (com.android.*, com.hihonor.*, framework-res, preview/, livepaper*.xml) и заменить только иконки, обои и автора.
-              </div>
-            </div>
-
-            <div className="color-box">
-              <div className="color-top">
-                <span>Формат файла</span>
-              </div>
-              <div className="glow-quick-pos" role="group" aria-label="Формат темы Honor" style={{ marginBottom: 4 }}>
-                {(
-                  [
-                    { id: 'hnt', label: '.hnt (MagicOS)' },
-                    { id: 'hwt', label: '.hwt (старые Honor / EMUI)' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className={`ui-pill${honorFormat === opt.id ? ' active' : ''}`}
-                    onClick={() => {
-                      const base = (honorExport.fileName || 'recolored_theme')
-                        .replace(/\.(hnt|hwt|mtz)$/i, '');
-                      onUpdateUiPrefs({
-                        honorExport: {
-                          ...honorExport,
-                          format: opt.id,
-                          fileName: `${base || 'recolored_theme'}.${opt.id}`,
-                        },
-                      });
-                    }}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="color-box">
-              <div className="color-top">
-                <label htmlFor="honorFileNameInput">Имя файла темы Honor</label>
-              </div>
-              <input
-                id="honorFileNameInput"
-                type="text"
-                value={honorExport.fileName}
-                onChange={(e) =>
-                  onUpdateUiPrefs({
-                    honorExport: {
-                      ...honorExport,
-                      fileName: e.target.value,
-                    },
-                  })
-                }
-                onBlur={handleHonorFileNameBlur}
-                placeholder={`recolored_theme.${honorFormat}`}
-              />
-            </div>
-
-            <div className="color-box">
-              <div className="color-top" style={{ marginBottom: 0 }}>
-                <span>Если файл уже есть в папке</span>
-                <button
-                  type="button"
-                  className={`ui-pill${honorExport.overwrite ? ' active' : ''}`}
-                  onClick={() =>
-                    onUpdateUiPrefs({
-                      honorExport: {
-                        ...honorExport,
-                        overwrite: !honorExport.overwrite,
-                      },
-                    })
-                  }
-                >
-                  {honorExport.overwrite ? 'Перезаписывать' : 'Создавать новый'}
-                </button>
-              </div>
-              <div className="sub" style={{ marginTop: 6 }}>
-                {honorExport.overwrite
-                  ? `Старый .${honorFormat} с таким именем будет заменён новым.`
-                  : 'Будет сохранён новый файл с номером в имени.'}
-              </div>
-            </div>
-
-            <div className="color-box">
-              <div className="color-top" style={{ marginBottom: 0 }}>
-                <span>Слои оформления для сторонних иконок</span>
-                <button
-                  type="button"
-                  className={`ui-pill${honorTemplateLayers ? ' active' : ''}`}
-                  onClick={() =>
-                    onUpdateUiPrefs({
-                      honorExport: {
-                        ...honorExport,
-                        includeTemplateLayers: !honorTemplateLayers,
-                      },
-                    })
-                  }
-                >
-                  {honorTemplateLayers ? 'Вкл' : 'Выкл'}
-                </button>
-              </div>
-              <div className="sub" style={{ marginTop: 6 }}>
-                {honorTemplateLayers
-                  ? 'Вшивает icon_background_01.png (ваш фон с Glow), чёрную маску icon_mask.png и icon_border.png — все сторонние приложения получают единую форму, фон и рамку (цвета самих значков в Honor не перекрашиваются без PNG).'
-                  : 'В тему попадут только загруженные вами перекрашенные PNG-иконки.'}
-              </div>
-            </div>
-
-            <div className="color-box">
-              <div className="color-top">
-                <span>Автор и название в description.xml</span>
-              </div>
-              <div className="glow-sliders" style={{ marginTop: 0 }}>
-                <div className="glow-slider-row">
-                  <label className="glow-slider-head" htmlFor="honorThemeTitleInput">
-                    <span>Название темы</span>
-                  </label>
-                  <input
-                    id="honorThemeTitleInput"
-                    type="text"
-                    value={honorExport.themeTitle || ''}
-                    onChange={(e) =>
-                      onUpdateUiPrefs({
-                        honorExport: {
-                          ...honorExport,
-                          themeTitle: e.target.value,
-                        },
-                      })
-                    }
-                    placeholder="Recolored Icons"
-                  />
-                </div>
-
-                <div className="glow-slider-row">
-                  <label className="glow-slider-head" htmlFor="honorThemeAuthorInput">
-                    <span>Автор темы</span>
-                  </label>
-                  <input
-                    id="honorThemeAuthorInput"
-                    type="text"
-                    value={honorExport.themeAuthor || ''}
-                    onChange={(e) =>
-                      onUpdateUiPrefs({
-                        honorExport: {
-                          ...honorExport,
-                          themeAuthor: e.target.value,
-                        },
-                      })
-                    }
-                    placeholder="Ваш ник или имя"
-                  />
-                </div>
-
-                <div className="glow-slider-row">
-                  <label className="glow-slider-head" htmlFor="honorThemeDesignerInput">
-                    <span>Дизайнер</span>
-                  </label>
-                  <input
-                    id="honorThemeDesignerInput"
-                    type="text"
-                    value={honorExport.themeDesigner || ''}
-                    onChange={(e) =>
-                      onUpdateUiPrefs({
-                        honorExport: {
-                          ...honorExport,
-                          themeDesigner: e.target.value,
-                        },
-                      })
-                    }
-                    placeholder="Если пусто — подставится автор"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="color-box">
-              <div className="color-top">
-                <span>Обои сразу в тему Honor</span>
-              </div>
-              <div className="glow-quick-pos" role="group" aria-label="Куда встроить обои в тему Honor" style={{ marginBottom: 8 }}>
-                {WP_TARGET_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className={`ui-pill${honorWpTarget === opt.id ? ' active' : ''}`}
-                    onClick={() =>
-                      onUpdateUiPrefs({
-                        honorExport: {
-                          ...honorExport,
-                          wallpaperTarget: opt.id,
-                        },
-                      })
-                    }
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-
-              {effectiveHonorWpUrl && honorWpTarget !== 'none' && (
-                <div className="wp-preview-wrap" style={{ height: 96, marginBottom: 10 }}>
-                  <img
-                    src={effectiveHonorWpUrl}
-                    alt="Обои для Honor"
-                    className="wp-preview-img"
-                  />
-                  <div className="wp-preview-meta">
-                    <span className="wp-preview-name">{effectiveHonorWpLabel}</span>
-                  </div>
-                </div>
-              )}
-
-              {!effectiveHonorWpUrl && honorWpTarget !== 'none' && (
-                <div className="settings-path-box" style={{ marginBottom: 10 }}>
-                  Обои ещё не выбраны. Нажмите «Выбрать фото для Honor» ниже — оно встроится прямо внутрь .{honorFormat}.
-                </div>
-              )}
-
-              <div className="btn-row">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (honorWallpaperInputRef.current) {
-                      honorWallpaperInputRef.current.value = '';
-                      honorWallpaperInputRef.current.click();
-                    }
-                  }}
-                >
-                  {honorWallpaperUrl ? 'Заменить фото для Honor' : 'Выбрать фото для Honor'}
-                </button>
-                <input
-                  ref={honorWallpaperInputRef}
-                  type="file"
-                  accept="image/*"
-                  style={{ display: 'none' }}
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) onUploadHonorWallpaper(file);
-                  }}
-                />
-                {honorWallpaperUrl && (
-                  <button type="button" onClick={onClearHonorWallpaper}>
-                    {wallpaperUrl ? 'Взять из фона' : 'Убрать'}
-                  </button>
-                )}
-              </div>
-
-              <div className="sub" style={{ marginTop: 6 }}>
-                {honorWpTarget === 'none'
-                  ? `Сейчас в .${honorFormat} попадают только иконки и слои. Выберите «Везде», «Раб. стол» или нажмите «Выбрать фото для Honor».`
-                  : 'Внутрь темы записываются wallpaper/home_wallpaper_0.jpg и/или unlock/unlock_wallpaper_0.jpg (конвертация в JPEG автоматическая).'}
-              </div>
-            </div>
-
-            <div className="btn-row" style={{ marginTop: 12 }}>
-              <button
-                type="button"
-                className="primary"
-                style={{ flex: 1, justifyContent: 'center' }}
-                onClick={onExportHonorNow}
-                disabled={!canExportHonor}
-              >
-                {hasIcons
-                  ? `Сохранить Honor (.${honorFormat}, ${iconCount} иконок)`
-                  : honorTemplateLayers
-                    ? `Сохранить Honor (.${honorFormat}, фон + маска + рамка)`
-                    : 'Сначала загрузите иконки или включите слои'}
               </button>
             </div>
 

@@ -1351,19 +1351,34 @@ export function getOriginalDataUrl(item: IconItem): string {
   return item.originalDataUrl;
 }
 
+const MAX_ICON_DIM = 512;
+
+function fitIconDimensions(w: number, h: number): { width: number; height: number } {
+  const safeW = Math.max(1, w || 128);
+  const safeH = Math.max(1, h || 128);
+  const maxSide = Math.max(safeW, safeH);
+  if (maxSide <= MAX_ICON_DIM) {
+    return { width: safeW, height: safeH };
+  }
+  const scale = MAX_ICON_DIM / maxSide;
+  return {
+    width: Math.max(1, Math.round(safeW * scale)),
+    height: Math.max(1, Math.round(safeH * scale)),
+  };
+}
+
 export async function decodeBlobToCanvas(
   blob: Blob
 ): Promise<{ canvas: HTMLCanvasElement; width: number; height: number }> {
   try {
     if (typeof createImageBitmap === 'function') {
       const bitmap = await createImageBitmap(blob);
-      const w = bitmap.width || 128;
-      const h = bitmap.height || 128;
+      const { width: w, height: h } = fitIconDimensions(bitmap.width, bitmap.height);
       const canvas = document.createElement('canvas');
       canvas.width = w;
       canvas.height = h;
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
-      ctx?.drawImage(bitmap, 0, 0);
+      ctx?.drawImage(bitmap, 0, 0, w, h);
       if (typeof bitmap.close === 'function') bitmap.close();
       return { canvas, width: w, height: h };
     }
@@ -1396,11 +1411,13 @@ export async function decodeBlobToCanvas(
       el.src = `data:${mime};base64,${b64}`;
     });
   } finally {
-    setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
+    URL.revokeObjectURL(objUrl);
   }
 
-  const w = img.naturalWidth || img.width || 128;
-  const h = img.naturalHeight || img.height || 128;
+  const { width: w, height: h } = fitIconDimensions(
+    img.naturalWidth || img.width,
+    img.naturalHeight || img.height
+  );
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -1471,22 +1488,22 @@ export async function getExportData(
 
   let blob: Blob | null = null;
   if (fmt.mime === 'image/png') {
-    const ctx = src.getContext('2d', { willReadFrequently: true });
-    if (ctx) {
-      try {
-        const imgData = ctx.getImageData(0, 0, src.width, src.height);
-        const rgbaCopy = new Uint8Array(imgData.data.length);
-        rgbaCopy.set(imgData.data);
-        const encoded = UPNG.encode([rgbaCopy.buffer], src.width, src.height, 256);
-        if (encoded && encoded.byteLength > 0) {
-          blob = new Blob([encoded], { type: 'image/png' });
+    blob = await canvasToBlob(src, 'image/png');
+    if (!blob || blob.size === 0) {
+      const ctx = src.getContext('2d', { willReadFrequently: true });
+      if (ctx) {
+        try {
+          const imgData = ctx.getImageData(0, 0, src.width, src.height);
+          const rgbaCopy = new Uint8Array(imgData.data.length);
+          rgbaCopy.set(imgData.data);
+          const encoded = UPNG.encode([rgbaCopy.buffer], src.width, src.height, 256);
+          if (encoded && encoded.byteLength > 0) {
+            blob = new Blob([encoded], { type: 'image/png' });
+          }
+        } catch {
+          blob = null;
         }
-      } catch {
-        blob = null;
       }
-    }
-    if (!blob) {
-      blob = await canvasToBlob(src, 'image/png');
     }
   } else {
     const quality = fmt.mime === 'image/jpeg' ? 0.92 : fmt.mime === 'image/webp' ? 0.92 : undefined;
