@@ -4,6 +4,7 @@ import { BatchPhotoModal } from './components/BatchPhotoModal';
 import { CompareModal } from './components/CompareModal';
 import { Header } from './components/Header';
 import { IconGridPanel } from './components/IconGridPanel';
+import { LiquidGlassTabs } from './components/LiquidGlassTabs';
 import { PresetTransferModal } from './components/PresetTransferModal';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SidebarControls } from './components/SidebarControls';
@@ -28,6 +29,7 @@ import {
   buildZipArchive,
   extractImagesFromFileList,
 } from './utils/archiveHandler';
+import { installLiquidDynamics } from './utils/liquidDynamics';
 import {
   isNativeAndroid,
   pickNativeAndroidFolder,
@@ -85,6 +87,7 @@ const DEFAULT_UI_PREFS: UiPrefs = {
   light: false,
   themeMode: 'dark',
   compact: false,
+  liquidGlass: true,
   accent: '#4f6280',
   shape: 'shape-rounded',
   themeVariants: {
@@ -153,6 +156,7 @@ function loadInitialUiPrefs(): UiPrefs {
       return {
         ...DEFAULT_UI_PREFS,
         ...parsed,
+        liquidGlass: parsed.liquidGlass !== false,
         accent: calmAccent(parsed.accent, DEFAULT_UI_PREFS.accent),
         themeMode,
         themeVariants: {
@@ -252,6 +256,10 @@ export function App() {
     }
     return undefined;
   }, []);
+
+  useEffect(() => {
+    return installLiquidDynamics(uiPrefs.liquidGlass !== false);
+  }, [uiPrefs.liquidGlass]);
 
   const [wallpaperUrl, setWallpaperUrl] = useState<string | null>(null);
   const wallpaperUrlRef = useRef<string | null>(null);
@@ -1411,40 +1419,57 @@ export function App() {
       />
 
       <div className="workspace-tabs-wrap">
-        <div className="workspace-tabs" role="tablist" aria-label="Разделы приложения">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'studio'}
-            className={`workspace-tab${activeTab === 'studio' ? ' active' : ''}`}
-            onClick={() => setActiveTab('studio')}
-          >
-            Студия
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'mtz'}
-            className={`workspace-tab${activeTab === 'mtz' ? ' active' : ''}`}
-            onClick={() => setActiveTab('mtz')}
-          >
-            MTZ
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'settings'}
-            className={`workspace-tab${activeTab === 'settings' ? ' active' : ''}`}
-            onClick={() => setActiveTab('settings')}
-          >
-            Настройки
-          </button>
-        </div>
+        <LiquidGlassTabs<AppTab>
+          ariaLabel="Разделы приложения"
+          value={activeTab}
+          onChange={setActiveTab}
+          liquidEnabled={uiPrefs.liquidGlass !== false}
+          options={[
+            {
+              value: 'studio',
+              label: 'Студия',
+              icon: (
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="8" height="8" rx="2.2" />
+                  <rect x="13" y="3" width="8" height="8" rx="2.2" />
+                  <rect x="3" y="13" width="8" height="8" rx="2.2" />
+                  <circle cx="17" cy="17" r="4" />
+                </svg>
+              ),
+            },
+            {
+              value: 'mtz',
+              label: 'MTZ',
+              icon: (
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 3 3 8l9 5 9-5-9-5Z" />
+                  <path d="m3 12.5 9 5 9-5" />
+                  <path d="m3 17 9 5 9-5" />
+                </svg>
+              ),
+            },
+            {
+              value: 'settings',
+              label: 'Настройки',
+              icon: (
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="4" y1="7" x2="20" y2="7" />
+                  <circle cx="9" cy="7" r="2.2" fill="currentColor" stroke="none" />
+                  <line x1="4" y1="12" x2="20" y2="12" />
+                  <circle cx="15" cy="12" r="2.2" fill="currentColor" stroke="none" />
+                  <line x1="4" y1="17" x2="20" y2="17" />
+                  <circle cx="11" cy="17" r="2.2" fill="currentColor" stroke="none" />
+                </svg>
+              ),
+            },
+          ]}
+        />
         <div className="workspace-tab-meta">
           {items.length > 0 ? `Иконок: ${items.length}` : 'Нет иконок'}
         </div>
       </div>
 
+      <div key={activeTab} className="liquid-view-stage">
       {activeTab !== 'studio' ? (
         <SettingsPanel
           section={activeTab}
@@ -1577,6 +1602,7 @@ export function App() {
           />
         </main>
       )}
+      </div>
 
       <CompareModal
         item={selectedItem}

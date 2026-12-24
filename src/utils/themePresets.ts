@@ -63,16 +63,16 @@ export const NIGHT_THEME_PRESETS: Record<NightThemePresetId, ThemeSurfaceTokens>
   amoled: {
     label: 'AMOLED',
     bg: '#000000',
-    panel: '#0d0e11',
-    panel2: '#15171b',
+    panel: '#161618',
+    panel2: '#202023',
     border: 'rgba(255, 255, 255, 0.1)',
-    borderStrong: 'rgba(255, 255, 255, 0.19)',
-    text: '#f2f3f5',
-    muted: '#8f96a3',
-    headerBg: 'rgba(10, 11, 14, 0.92)',
-    checkerA: '#22252b',
-    checkerB: '#111317',
-    shadowColor: 'rgba(0, 0, 0, 0.6)',
+    borderStrong: 'rgba(255, 255, 255, 0.2)',
+    text: '#f5f5f7',
+    muted: '#9b9ba2',
+    headerBg: 'rgba(10, 10, 12, 0.86)',
+    checkerA: '#26262a',
+    checkerB: '#121215',
+    shadowColor: 'rgba(0, 0, 0, 0.65)',
   },
   'mint-dark': {
     label: 'Мятная ночь',
@@ -280,23 +280,33 @@ export function applyUiThemeToDocument(
     : prefs.themeVariants.nightAccent || prefs.accent || '#4f6280';
 
   const wp = prefs.wallpaper;
+  const wpDensity = Math.max(0.28, Math.min(0.92, (wp?.surfaceOpacity ?? 62) / 100));
   const surfaceAlpha = hasActiveWallpaper
-    ? Math.max(0.45, Math.min(1, (wp?.surfaceOpacity ?? 82) / 100))
-    : 1;
-  const subSurfaceAlpha = hasActiveWallpaper
-    ? Math.max(0.4, Math.min(1, surfaceAlpha - 0.05))
-    : 1;
-  const headerAlpha = hasActiveWallpaper
-    ? Math.max(0.55, Math.min(0.96, surfaceAlpha - 0.03))
+    ? wpDensity
     : isLight
       ? 0.94
-      : 0.92;
+      : 0.94;
+  const subSurfaceAlpha = hasActiveWallpaper
+    ? Math.max(0.06, Math.min(0.26, wpDensity * 0.22))
+    : isLight
+      ? 0.045
+      : 0.05;
+  const headerAlpha = hasActiveWallpaper
+    ? Math.max(0.28, Math.min(0.72, wpDensity * 0.72))
+    : isLight
+      ? 0.82
+      : 0.68;
 
   const rootStyle = document.documentElement.style;
   rootStyle.setProperty('--bg', tokens.bg);
   rootStyle.setProperty('--panel', hexToRgba(tokens.panel, surfaceAlpha));
   rootStyle.setProperty('--panel-solid', tokens.panel);
-  rootStyle.setProperty('--panel-2', hexToRgba(tokens.panel2, subSurfaceAlpha));
+  rootStyle.setProperty(
+    '--panel-2',
+    isLight
+      ? `rgba(17, 24, 39, ${subSurfaceAlpha.toFixed(3)})`
+      : `rgba(255, 255, 255, ${subSurfaceAlpha.toFixed(3)})`
+  );
   rootStyle.setProperty('--panel-2-solid', tokens.panel2);
   rootStyle.setProperty('--border', tokens.border);
   rootStyle.setProperty('--border-strong', tokens.borderStrong);
@@ -307,17 +317,75 @@ export function applyUiThemeToDocument(
   rootStyle.setProperty('--accent-2', tokens.text);
   rootStyle.setProperty(
     '--accent-soft',
-    isLight ? 'rgba(17, 24, 39, 0.04)' : 'rgba(255, 255, 255, 0.04)'
+    isLight ? 'rgba(17, 24, 39, 0.045)' : 'rgba(255, 255, 255, 0.05)'
   );
-  rootStyle.setProperty('--accent-ring', hexToRgba(activeAccent, 0.24));
+  rootStyle.setProperty('--accent-ring', hexToRgba(activeAccent, 0.34));
   rootStyle.setProperty('--checker-a', tokens.checkerA);
   rootStyle.setProperty('--checker-b', tokens.checkerB);
   rootStyle.setProperty('--shadow-color', tokens.shadowColor);
-  rootStyle.setProperty('--wp-blur', `${Math.max(0, Math.min(40, wp?.blur ?? 12))}px`);
-  rootStyle.setProperty('--wp-dim', `${Math.max(0, Math.min(0.92, (wp?.dim ?? 45) / 100))}`);
+  rootStyle.setProperty('--wp-blur', `${Math.max(0, Math.min(40, wp?.blur ?? 14))}px`);
+  rootStyle.setProperty('--wp-dim', `${Math.max(0, Math.min(0.92, (wp?.dim ?? 42) / 100))}`);
 
+  // Refined iOS 26 Liquid Glass optical tokens
+  rootStyle.setProperty('--liquid-active', isLight ? '#007AFF' : '#32B4FF');
+  rootStyle.setProperty(
+    '--glass-surface',
+    hasActiveWallpaper
+      ? isLight
+        ? `rgba(255, 255, 255, ${Math.max(0.46, Math.min(0.86, wpDensity)).toFixed(3)})`
+        : hexToRgba(tokens.panel, Math.max(0.42, Math.min(0.76, wpDensity * 0.86)))
+      : isLight
+        ? 'rgba(255, 255, 255, 0.88)'
+        : 'rgba(26, 26, 30, 0.78)'
+  );
+  rootStyle.setProperty(
+    '--glass-track',
+    hasActiveWallpaper
+      ? isLight
+        ? 'rgba(248, 250, 252, 0.62)'
+        : 'rgba(22, 22, 26, 0.54)'
+      : isLight
+        ? 'rgba(245, 247, 250, 0.76)'
+        : 'rgba(30, 30, 34, 0.62)'
+  );
+  rootStyle.setProperty(
+    '--glass-btn',
+    hasActiveWallpaper
+      ? isLight
+        ? 'rgba(255, 255, 255, 0.58)'
+        : 'rgba(44, 44, 48, 0.56)'
+      : isLight
+        ? 'rgba(255, 255, 255, 0.92)'
+        : 'rgba(48, 48, 52, 0.58)'
+  );
+  rootStyle.setProperty(
+    '--glass-btn-active',
+    isLight ? 'rgba(255, 255, 255, 0.96)' : 'rgba(255, 255, 255, 0.14)'
+  );
+  rootStyle.setProperty(
+    '--glass-rim',
+    isLight ? 'rgba(255, 255, 255, 0.94)' : 'rgba(255, 255, 255, 0.24)'
+  );
+  rootStyle.setProperty(
+    '--glass-rim-strong',
+    isLight ? 'rgba(255, 255, 255, 1)' : 'rgba(255, 255, 255, 0.48)'
+  );
+  rootStyle.setProperty(
+    '--glass-edge',
+    isLight ? 'rgba(17, 24, 39, 0.08)' : 'rgba(255, 255, 255, 0.09)'
+  );
+  rootStyle.setProperty(
+    '--glass-shadow',
+    isLight
+      ? '0 14px 36px -18px rgba(17, 24, 39, 0.16)'
+      : '0 22px 48px -20px rgba(0, 0, 0, 0.72)'
+  );
+
+  const isLiquid = prefs.liquidGlass !== false;
   document.body.classList.toggle('ui-light', isLight);
   document.body.classList.toggle('ui-compact', Boolean(prefs.compact));
+  document.body.classList.toggle('ui-liquid', isLiquid);
+  document.body.classList.toggle('ui-classic', !isLiquid);
   document.body.classList.toggle('has-wallpaper', hasActiveWallpaper);
 
   return isLight;

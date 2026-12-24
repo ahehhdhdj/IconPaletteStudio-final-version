@@ -889,6 +889,26 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 {uiPrefs.compact ? 'Компактно: Вкл' : 'Компактно: Выкл'}
               </button>
             </div>
+
+            <div className="color-top" style={{ marginTop: 10, marginBottom: 8 }}>
+              <div>
+                <span>Режим Liquid Glass</span>
+                <div className="sub" style={{ marginTop: 2 }}>
+                  Живая стеклянная линза вкладок, скруглённые кнопки и объёмное стекло
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`ui-pill${uiPrefs.liquidGlass !== false ? ' active' : ''}`}
+                aria-pressed={uiPrefs.liquidGlass !== false}
+                onClick={() =>
+                  onUpdateUiPrefs({ liquidGlass: uiPrefs.liquidGlass === false })
+                }
+              >
+                {uiPrefs.liquidGlass !== false ? 'Вкл' : 'Выкл'}
+              </button>
+            </div>
+
             <div className="segmented-control" role="group" aria-label="Форма превью иконок">
               {SHAPE_OPTIONS.map((opt) => (
                 <button
