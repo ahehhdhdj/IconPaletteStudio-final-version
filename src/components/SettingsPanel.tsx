@@ -11,7 +11,12 @@ import type {
   UiPrefs,
   WallpaperPrefs,
 } from '../types/icon';
+import {
+  resolveXiaomiGrayScaleColors,
+  type SampledMtzColors,
+} from '../utils/archiveHandler';
 import { isNativeAndroid, supportsWebDirectorySavePicker } from '../utils/nativeFolderPicker';
+import { hexToRgb } from '../utils/recolorEngine';
 import {
   DAY_THEME_PRESETS,
   NIGHT_THEME_PRESETS,
@@ -43,6 +48,11 @@ interface SettingsPanelProps {
   onOpenDesktopPreview?: () => void;
   onExportProjectBackup?: () => void;
   onImportProjectBackup?: (file: File) => void;
+  paletteBgHex?: string;
+  paletteFgHex?: string;
+  paletteInvert?: boolean;
+  studioGlowEnabled?: boolean;
+  sampledMtzColors?: SampledMtzColors | null;
 }
 
 const NIGHT_KEYS: NightThemePresetId[] = [
@@ -96,6 +106,11 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   onOpenDesktopPreview,
   onExportProjectBackup,
   onImportProjectBackup,
+  paletteBgHex = '#070d29',
+  paletteFgHex = '#eef4ff',
+  paletteInvert = false,
+  studioGlowEnabled = true,
+  sampledMtzColors = null,
 }) => {
   const wallpaperInputRef = useRef<HTMLInputElement>(null);
   const mtzWallpaperInputRef = useRef<HTMLInputElement>(null);
@@ -110,6 +125,26 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
   const mtzWpTarget: MtzWallpaperTarget = mtzExport.wallpaperTarget ?? 'none';
   const mtzGlobalMode: MtzGlobalThemeMode = mtzExport.globalAutoTheme ?? 'full';
+  const autoOpaque = !studioGlowEnabled;
+  const useSampled = Boolean(sampledMtzColors);
+  const activeBgRgb = useSampled
+    ? sampledMtzColors!.isMixedPolarity
+      ? sampledMtzColors!.darkRgb
+      : sampledMtzColors!.bgRgb
+    : hexToRgb(paletteBgHex);
+  const activeFgRgb = useSampled
+    ? sampledMtzColors!.isMixedPolarity
+      ? sampledMtzColors!.lightRgb
+      : sampledMtzColors!.fgRgb
+    : hexToRgb(paletteFgHex);
+  const resolvedGrayScale = resolveXiaomiGrayScaleColors(
+    activeBgRgb,
+    activeFgRgb,
+    useSampled ? false : paletteInvert,
+    useSampled ? true : mtzExport.autoDetectPolarity !== false,
+    'match',
+    autoOpaque
+  );
   const canExportMtz = hasIcons || mtzGlobalMode !== 'off';
   const effectiveMtzWpUrl = mtzWallpaperUrl || wallpaperUrl;
   const effectiveMtzWpLabel = mtzWallpaperUrl
@@ -495,11 +530,60 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
               </div>
               <div className="sub" style={{ marginTop: 6 }}>
                 {mtzGlobalMode === 'full'
-                  ? 'Вшивает transform_config.xml (GrayScale) + icon_background.png, icon_mask.png и icon_border.png. Xiaomi/POCO/Redmi сами перекрасят даже сторонние иконки без PNG — работает даже без загрузки икон-пака.'
+                  ? 'Скрипт сам считывает цвет фона и значка прямо с готовых иконок MTZ и автоматически подбирает фильтр Xiaomi (<IconTransform> + GrayScale) и слои темы — без ручной настройки.'
                   : mtzGlobalMode === 'layers'
                     ? 'Добавляет фон с Glow, маску формы и рамку: все приложения получают единую форму и свечение, но сохраняют родные цвета значков.'
                     : 'В MTZ попадают только загруженные вами PNG-иконки без глобальных правил для системы.'}
               </div>
+
+              {mtzGlobalMode === 'full' && (
+                <div
+                  className="settings-path-box"
+                  style={{
+                    marginTop: 8,
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: 10,
+                    alignItems: 'center',
+                    fontSize: 12,
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <span
+                      style={{
+                        width: 14,
+                        height: 14,
+                        borderRadius: 4,
+                        background: resolvedGrayScale.blackHex,
+                        border: '1px solid var(--border-strong)',
+                        opacity: resolvedGrayScale.blackAlpha === 'ff' ? 1 : 0.25,
+                      }}
+                    />
+                    <span>
+                      BlackColor: <code>{resolvedGrayScale.blackArgb}</code>
+                    </span>
+                  </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <span
+                      style={{
+                        width: 14,
+                        height: 14,
+                        borderRadius: 4,
+                        background: resolvedGrayScale.whiteHex,
+                        border: '1px solid var(--border-strong)',
+                        opacity: resolvedGrayScale.whiteAlpha === 'ff' ? 1 : 0.25,
+                      }}
+                    />
+                    <span>
+                      WhiteColor: <code>{resolvedGrayScale.whiteArgb}</code>
+                    </span>
+                  </span>
+                  <span className="sub" style={{ marginTop: 0 }}>
+                    {autoOpaque ? 'Авто · 1:1' : 'Авто · Glow'}
+                    {sampledMtzColors ? ' (из иконок)' : ' (из палитры)'}
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="color-box">

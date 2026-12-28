@@ -1402,6 +1402,7 @@ export const SidebarControls: React.FC<SidebarControlsProps> = ({
           <option value="strict2">Строго 2 цвета (чёткая граница без полутонов)</option>
           <option value="luma">По яркости (Luma)</option>
           <option value="vector">Векторная проекция</option>
+          <option value="xiaomi">Xiaomi GrayScale 1:1 (как автоперекрас темы)</option>
         </select>
       </div>
 

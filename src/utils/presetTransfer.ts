@@ -39,7 +39,7 @@ export interface PresetTransferPayload {
   };
 }
 
-const VALID_MODES: RecolorMode[] = ['adaptive', 'strict2', 'luma', 'vector'];
+const VALID_MODES: RecolorMode[] = ['adaptive', 'strict2', 'luma', 'vector', 'xiaomi'];
 const VALID_POLARITIES: PolarityMode[] = ['auto', 'invert'];
 const VALID_SHADOWS: ShadowMode[] = ['neutral', 'remove', 'asis'];
 const VALID_POSITIONS: GlowPosition[] = [

@@ -3,6 +3,8 @@ import type {
   ExportShapeMask,
   IconItem,
   IconShape,
+  MtzGlobalColorSource,
+  MtzGlobalPolarityMode,
   MtzGlobalThemeMode,
   MtzWallpaperTarget,
   PaletteSpec,
@@ -415,6 +417,9 @@ export interface MtzBuildOptions {
   wallpaperBlob?: Blob | null;
   wallpaperTarget?: MtzWallpaperTarget;
   globalAutoTheme?: MtzGlobalThemeMode;
+  globalAutoOpaque?: boolean;
+  globalAutoPolarity?: MtzGlobalPolarityMode;
+  globalAutoSource?: MtzGlobalColorSource;
   paletteSpec?: PaletteSpec;
   iconShape?: IconShape;
   exportSize?: number;
@@ -426,12 +431,362 @@ export interface MtzBuildOptions {
   onProgress?: (message: string) => void;
 }
 
+export interface SampledMtzColors {
+  bgRgb: [number, number, number];
+  fgRgb: [number, number, number];
+  darkRgb: [number, number, number];
+  lightRgb: [number, number, number];
+  bgHex: string;
+  fgHex: string;
+  darkHex: string;
+  lightHex: string;
+  iconCount: number;
+  isMixedPolarity: boolean;
+  dominantBgIsLight: boolean;
+}
+
+function dominantRgbFromSamples(
+  samples: Array<{ r: number; g: number; b: number; w: number }>,
+  bucketStep = 8
+): [number, number, number] | null {
+  if (!samples.length) return null;
+  const buckets = new Map<
+    number,
+    { w: number; rs: number; gs: number; bs: number }
+  >();
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    const br = (s.r / bucketStep) | 0;
+    const bg = (s.g / bucketStep) | 0;
+    const bb = (s.b / bucketStep) | 0;
+    const key = (br << 16) | (bg << 8) | bb;
+    let b = buckets.get(key);
+    if (!b) {
+      b = { w: 0, rs: 0, gs: 0, bs: 0 };
+      buckets.set(key, b);
+    }
+    b.w += s.w;
+    b.rs += s.r * s.w;
+    b.gs += s.g * s.w;
+    b.bs += s.b * s.w;
+  }
+  let best: { w: number; rs: number; gs: number; bs: number } | null = null;
+  for (const b of buckets.values()) {
+    if (!best || b.w > best.w) best = b;
+  }
+  if (!best || best.w <= 0) return null;
+  return [
+    Math.max(0, Math.min(255, Math.round(best.rs / best.w))),
+    Math.max(0, Math.min(255, Math.round(best.gs / best.w))),
+    Math.max(0, Math.min(255, Math.round(best.bs / best.w))),
+  ];
+}
+
+/**
+ * Samples the actual dominant background and symbol colors directly from the
+ * rendered MTZ icons (dst32 if available, otherwise src32). Groups icons by
+ * dark/light polarity so mixed-polarity packs yield exact crisp tones instead
+ * of averaging dark and light backgrounds into muddy gray.
+ */
+export function samplePaletteFromMtzIcons(
+  items: IconItem[],
+  maxIcons = 48
+): SampledMtzColors | null {
+  const candidates = items.filter(
+    (it) => !it.isMask && it.width >= 16 && it.height >= 16 && (it.dst32 || it.src32)
+  );
+  if (!candidates.length) return null;
+
+  const step = Math.max(1, Math.floor(candidates.length / maxIcons));
+  const lumaOf = (rgb: [number, number, number]) =>
+    0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+
+  const bgDarkVotes: Array<{ r: number; g: number; b: number; w: number }> = [];
+  const bgLightVotes: Array<{ r: number; g: number; b: number; w: number }> = [];
+  const fgFromDarkBgVotes: Array<{ r: number; g: number; b: number; w: number }> = [];
+  const fgFromLightBgVotes: Array<{ r: number; g: number; b: number; w: number }> = [];
+  const allDarkVotes: Array<{ r: number; g: number; b: number; w: number }> = [];
+  const allLightVotes: Array<{ r: number; g: number; b: number; w: number }> = [];
+
+  let iconCount = 0;
+
+  for (let idx = 0; idx < candidates.length && iconCount < maxIcons; idx += step) {
+    const item = candidates[idx];
+    const px32 = item.dst32 ?? item.src32;
+    const w = item.width;
+    const h = item.height;
+    const len = w * h;
+    if (!px32 || px32.length < len) continue;
+
+    // 1. Sample background from inner perimeter ring (avoids outer corners & thin rim glow)
+    const inset = Math.max(2, Math.round(Math.min(w, h) * 0.08));
+    const stride = Math.max(1, Math.floor(Math.min(w, h) / 28));
+    const bgSamples: Array<{ r: number; g: number; b: number; w: number }> = [];
+
+    for (let y = inset; y < h - inset; y += stride) {
+      const row = y * w;
+      let x1 = 0;
+      while (x1 < w && px32[row + x1] >>> 24 < 230) x1++;
+      if (x1 >= w) continue;
+      let x2 = w - 1;
+      while (x2 > x1 && px32[row + x2] >>> 24 < 230) x2--;
+      const lx = Math.min(x1 + inset, x2);
+      const rx = Math.max(x2 - inset, x1);
+      const pL = px32[row + lx];
+      const pR = px32[row + rx];
+      if (pL >>> 24 >= 230) {
+        bgSamples.push({ r: pL & 0xff, g: (pL >>> 8) & 0xff, b: (pL >>> 16) & 0xff, w: 1 });
+      }
+      if (rx !== lx && pR >>> 24 >= 230) {
+        bgSamples.push({ r: pR & 0xff, g: (pR >>> 8) & 0xff, b: (pR >>> 16) & 0xff, w: 1 });
+      }
+    }
+
+    for (let x = inset; x < w - inset; x += stride) {
+      let y1 = 0;
+      while (y1 < h && px32[y1 * w + x] >>> 24 < 230) y1++;
+      if (y1 >= h) continue;
+      let y2 = h - 1;
+      while (y2 > y1 && px32[y2 * w + x] >>> 24 < 230) y2--;
+      const ty = Math.min(y1 + inset, y2);
+      const by = Math.max(y2 - inset, y1);
+      const pT = px32[ty * w + x];
+      const pB = px32[by * w + x];
+      if (pT >>> 24 >= 230) {
+        bgSamples.push({ r: pT & 0xff, g: (pT >>> 8) & 0xff, b: (pT >>> 16) & 0xff, w: 1 });
+      }
+      if (by !== ty && pB >>> 24 >= 230) {
+        bgSamples.push({ r: pB & 0xff, g: (pB >>> 8) & 0xff, b: (pB >>> 16) & 0xff, w: 1 });
+      }
+    }
+
+    const hasSolidPerimeter = bgSamples.length >= 12;
+    const iconBg = hasSolidPerimeter ? dominantRgbFromSamples(bgSamples, 10) : null;
+
+    // 2. Sample foreground pixels from icon interior farthest from iconBg
+    const xStart = Math.floor(w * 0.12);
+    const xEnd = Math.ceil(w * 0.88);
+    const yStart = Math.floor(h * 0.12);
+    const yEnd = Math.ceil(h * 0.88);
+    const iStride = Math.max(1, Math.floor(Math.min(w, h) / 24));
+    const fgSamples: Array<{ r: number; g: number; b: number; w: number }> = [];
+
+    for (let y = yStart; y < yEnd; y += iStride) {
+      const row = y * w;
+      for (let x = xStart; x < xEnd; x += iStride) {
+        const p = px32[row + x];
+        if (p >>> 24 < 220) continue;
+        const r = p & 0xff;
+        const g = (p >>> 8) & 0xff;
+        const b = (p >>> 16) & 0xff;
+        if (iconBg) {
+          const dr = r - iconBg[0];
+          const dg = g - iconBg[1];
+          const db = b - iconBg[2];
+          const dist = Math.sqrt(dr * dr + dg * dg + db * db);
+          if (dist < 28) continue;
+          // Favor crisp glyph pixels over anti-aliased transition pixels
+          fgSamples.push({ r, g, b, w: dist / 64 });
+        } else {
+          fgSamples.push({ r, g, b, w: 1 });
+        }
+      }
+    }
+
+    const iconFg = dominantRgbFromSamples(fgSamples, 10);
+    if (!iconBg && !iconFg) continue;
+
+    iconCount++;
+
+    if (iconBg && iconFg) {
+      const bgL = lumaOf(iconBg);
+      const fgL = lumaOf(iconFg);
+      if (bgL <= fgL) {
+        bgDarkVotes.push({ r: iconBg[0], g: iconBg[1], b: iconBg[2], w: 1 });
+        fgFromDarkBgVotes.push({ r: iconFg[0], g: iconFg[1], b: iconFg[2], w: 1 });
+        allDarkVotes.push({ r: iconBg[0], g: iconBg[1], b: iconBg[2], w: 1 });
+        allLightVotes.push({ r: iconFg[0], g: iconFg[1], b: iconFg[2], w: 1 });
+      } else {
+        bgLightVotes.push({ r: iconBg[0], g: iconBg[1], b: iconBg[2], w: 1 });
+        fgFromLightBgVotes.push({ r: iconFg[0], g: iconFg[1], b: iconFg[2], w: 1 });
+        allDarkVotes.push({ r: iconFg[0], g: iconFg[1], b: iconFg[2], w: 1 });
+        allLightVotes.push({ r: iconBg[0], g: iconBg[1], b: iconBg[2], w: 1 });
+      }
+    } else if (iconBg) {
+      const bgL = lumaOf(iconBg);
+      if (bgL < 128) {
+        bgDarkVotes.push({ r: iconBg[0], g: iconBg[1], b: iconBg[2], w: 1 });
+        allDarkVotes.push({ r: iconBg[0], g: iconBg[1], b: iconBg[2], w: 1 });
+      } else {
+        bgLightVotes.push({ r: iconBg[0], g: iconBg[1], b: iconBg[2], w: 1 });
+        allLightVotes.push({ r: iconBg[0], g: iconBg[1], b: iconBg[2], w: 1 });
+      }
+    } else if (iconFg) {
+      const fgL = lumaOf(iconFg);
+      if (fgL < 128) {
+        allDarkVotes.push({ r: iconFg[0], g: iconFg[1], b: iconFg[2], w: 1 });
+      } else {
+        allLightVotes.push({ r: iconFg[0], g: iconFg[1], b: iconFg[2], w: 1 });
+      }
+    }
+  }
+
+  if (!iconCount) return null;
+
+  const darkBgCount = bgDarkVotes.length;
+  const lightBgCount = bgLightVotes.length;
+  const totalBg = darkBgCount + lightBgCount;
+  const dominantBgIsLight = lightBgCount > darkBgCount;
+  const isMixedPolarity =
+    totalBg >= 2 &&
+    Math.min(darkBgCount, lightBgCount) / totalBg >= 0.2;
+
+  const darkCluster = dominantRgbFromSamples(allDarkVotes, 12);
+  const lightCluster = dominantRgbFromSamples(allLightVotes, 12);
+  const majBgCluster = dominantBgIsLight
+    ? dominantRgbFromSamples(bgLightVotes, 12)
+    : dominantRgbFromSamples(bgDarkVotes, 12);
+  const majFgCluster = dominantBgIsLight
+    ? dominantRgbFromSamples(fgFromLightBgVotes, 12)
+    : dominantRgbFromSamples(fgFromDarkBgVotes, 12);
+
+  const bgRgb: [number, number, number] =
+    majBgCluster ?? (dominantBgIsLight ? lightCluster : darkCluster) ?? [17, 21, 33];
+  const fgRgb: [number, number, number] =
+    majFgCluster ?? (dominantBgIsLight ? darkCluster : lightCluster) ?? [242, 245, 252];
+  const darkRgb: [number, number, number] =
+    darkCluster ?? (lumaOf(bgRgb) <= lumaOf(fgRgb) ? bgRgb : fgRgb);
+  const lightRgb: [number, number, number] =
+    lightCluster ?? (lumaOf(bgRgb) > lumaOf(fgRgb) ? bgRgb : fgRgb);
+
+  return {
+    bgRgb,
+    fgRgb,
+    darkRgb,
+    lightRgb,
+    bgHex: `#${rgbTupleToHex6(bgRgb)}`,
+    fgHex: `#${rgbTupleToHex6(fgRgb)}`,
+    darkHex: `#${rgbTupleToHex6(darkRgb)}`,
+    lightHex: `#${rgbTupleToHex6(lightRgb)}`,
+    iconCount,
+    isMixedPolarity,
+    dominantBgIsLight,
+  };
+}
+
 function rgbTupleToHex6(rgb: [number, number, number]): string {
   const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
   return [clamp(rgb[0]), clamp(rgb[1]), clamp(rgb[2])]
     .map((v) => v.toString(16).padStart(2, '0'))
     .join('');
 }
+
+export function resolveXiaomiGrayScaleColors(
+  bgRgb: [number, number, number],
+  fgRgb: [number, number, number],
+  invert: boolean,
+  autoDetectPolarity: boolean,
+  polarityMode: MtzGlobalPolarityMode = 'match',
+  opaque = true
+): {
+  effectiveBg: [number, number, number];
+  effectiveFg: [number, number, number];
+  effectiveBgHex: string;
+  effectiveFgHex: string;
+  blackRgb: [number, number, number];
+  whiteRgb: [number, number, number];
+  blackHex: string;
+  whiteHex: string;
+  blackAlpha: 'ff' | '00';
+  whiteAlpha: 'ff' | '00';
+  blackArgb: string;
+  whiteArgb: string;
+} {
+  const effectiveBg: [number, number, number] = invert ? fgRgb : bgRgb;
+  const effectiveFg: [number, number, number] = invert ? bgRgb : fgRgb;
+  const luma = (rgb: [number, number, number]) =>
+    0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2];
+
+  const fgHex6 = rgbTupleToHex6(effectiveFg);
+
+  let blackRgb: [number, number, number];
+  let whiteRgb: [number, number, number];
+  let blackAlpha: 'ff' | '00' = 'ff';
+  let whiteAlpha: 'ff' | '00' = 'ff';
+
+  if (opaque) {
+    if (polarityMode === 'swap') {
+      blackRgb = effectiveFg;
+      whiteRgb = effectiveBg;
+    } else if (polarityMode === 'raw') {
+      blackRgb = effectiveBg;
+      whiteRgb = effectiveFg;
+    } else if (autoDetectPolarity) {
+      // Xiaomi GrayScale replaces dark pixels (L=0) with BlackColor and light pixels (L=255)
+      // with WhiteColor. Assigning the darker palette tone to BlackColor and the lighter tone
+      // to WhiteColor preserves icon polarity while using the exact same two MTZ hex colors.
+      if (luma(effectiveBg) <= luma(effectiveFg)) {
+        blackRgb = effectiveBg;
+        whiteRgb = effectiveFg;
+      } else {
+        blackRgb = effectiveFg;
+        whiteRgb = effectiveBg;
+      }
+    } else {
+      blackRgb = effectiveBg;
+      whiteRgb = effectiveFg;
+    }
+  } else {
+    // Transparent Glow cutout mode:
+    // Use effectiveFg for BOTH BlackColor and WhiteColor while fading alpha 0 -> 1
+    // (or 1 -> 0 for light themes / swapped polarity). This eliminates the muddy
+    // background darkening term and matches lerp(glowBg(x,y), effectiveFg, t) identically.
+    blackRgb = effectiveFg;
+    whiteRgb = effectiveFg;
+    const isLightBg = luma(effectiveBg) > luma(effectiveFg);
+    const transparentIsWhite =
+      polarityMode === 'swap'
+        ? !isLightBg
+        : polarityMode === 'raw'
+          ? false
+          : isLightBg;
+    if (transparentIsWhite) {
+      blackAlpha = 'ff';
+      whiteAlpha = '00';
+    } else {
+      blackAlpha = '00';
+      whiteAlpha = 'ff';
+    }
+  }
+
+  const blackHex6 = opaque ? rgbTupleToHex6(blackRgb) : fgHex6;
+  const whiteHex6 = opaque ? rgbTupleToHex6(whiteRgb) : fgHex6;
+
+  return {
+    effectiveBg,
+    effectiveFg,
+    effectiveBgHex: `#${rgbTupleToHex6(effectiveBg)}`,
+    effectiveFgHex: `#${fgHex6}`,
+    blackRgb,
+    whiteRgb,
+    blackHex: `#${blackHex6}`,
+    whiteHex: `#${whiteHex6}`,
+    blackAlpha,
+    whiteAlpha,
+    blackArgb: `#${blackAlpha}${blackHex6}`,
+    whiteArgb: `#${whiteAlpha}${whiteHex6}`,
+  };
+}
+
+const STALE_TEMPLATE_ICON_LAYERS = new Set([
+  'icon_background.png',
+  'icon_mask.png',
+  'icon_border.png',
+  'icon_pattern.png',
+  'icon_bg.png',
+  'icon_fg.png',
+  'icon_shortcut.png',
+]);
 
 function traceShapePath(
   ctx: CanvasRenderingContext2D,
@@ -477,9 +832,22 @@ interface GlobalMtzLayers {
 async function buildGlobalMtzLayers(
   spec: PaletteSpec,
   shape: IconShape,
-  mode: MtzGlobalThemeMode
+  mode: MtzGlobalThemeMode,
+  globalAutoOpaque = true,
+  globalAutoPolarity: MtzGlobalPolarityMode = 'match',
+  overrideBgRgb?: [number, number, number],
+  overrideFgRgb?: [number, number, number],
+  overrideInvert = spec.invert
 ): Promise<GlobalMtzLayers> {
   const size = 256;
+  const resolved = resolveXiaomiGrayScaleColors(
+    overrideBgRgb ?? spec.dstBg,
+    overrideFgRgb ?? spec.dstFg,
+    overrideInvert,
+    spec.autoDetectPolarity !== false,
+    globalAutoPolarity,
+    globalAutoOpaque
+  );
 
   // 1. Mask stencil (opaque white shape, transparent exterior)
   const maskCanvas = document.createElement('canvas');
@@ -494,61 +862,9 @@ async function buildGlobalMtzLayers(
   maskCtx.fill();
   const maskBytes = await canvasToPngBytes(maskCanvas);
 
-  // 2. Background tile rendered through recolorItemPixels so glow / dual-gradient match studio
-  const len = size * size;
-  const src32 = new Uint32Array(len);
-  const packedSrcBg =
-    0xff000000 | (SRC_BG[2] << 16) | (SRC_BG[1] << 8) | SRC_BG[0];
-  src32.fill(packedSrcBg);
-
-  const scratchCanvas = document.createElement('canvas');
-  scratchCanvas.width = size;
-  scratchCanvas.height = size;
-
-  const scratchItem: IconItem = {
-    id: '__mtz_bg__',
-    name: 'icon_background.png',
-    origName: 'icon_background.png',
-    origExt: 'png',
-    zipPath: 'res/drawable-xxhdpi/icon_background.png',
-    isMask: false,
-    width: size,
-    height: size,
-    canvas: scratchCanvas,
-    src32,
-    dstImageData: null,
-    dst32: null,
-    originalDataUrl: null,
-    recoloredCanvas: null,
-    recoloredDataUrl: null,
-    canvasDirty: true,
-    previewDirty: true,
-    hasTile: true,
-    bgIsLight: false,
-  };
-
-  const bgSpec: PaletteSpec = {
-    ...spec,
-    mode: 'vector',
-    invert: false,
-    autoDetectPolarity: false,
-    shadow: 'remove',
-    glow: {
-      ...spec.glow,
-      symbolGlow: 0,
-    },
-  };
-  recolorItemPixels(scratchItem, bgSpec, true);
-
-  const rawBgCanvas = document.createElement('canvas');
-  rawBgCanvas.width = size;
-  rawBgCanvas.height = size;
-  const rawBgCtx = rawBgCanvas.getContext('2d');
-  if (!rawBgCtx || !scratchItem.dstImageData) {
-    throw new Error('Canvas недоступен для генерации icon_background.png');
-  }
-  rawBgCtx.putImageData(scratchItem.dstImageData, 0, 0);
-
+  // 2. Background tile: flat solid matching transform_config.xml in exact 1:1 mode,
+  // or full studio glow when transparent glow-cutout / layers mode is selected.
+  const exactFlatLayers = mode === 'full' && globalAutoOpaque;
   const bgCanvas = document.createElement('canvas');
   bgCanvas.width = size;
   bgCanvas.height = size;
@@ -558,10 +874,71 @@ async function buildGlobalMtzLayers(
   }
   traceShapePath(bgCtx, size, shape);
   bgCtx.clip();
-  bgCtx.drawImage(rawBgCanvas, 0, 0);
+
+  if (exactFlatLayers) {
+    bgCtx.fillStyle = `#${rgbTupleToHex6(resolved.blackRgb)}`;
+    bgCtx.fillRect(0, 0, size, size);
+  } else {
+    const len = size * size;
+    const src32 = new Uint32Array(len);
+    const packedSrcBg =
+      0xff000000 | (SRC_BG[2] << 16) | (SRC_BG[1] << 8) | SRC_BG[0];
+    src32.fill(packedSrcBg);
+
+    const scratchCanvas = document.createElement('canvas');
+    scratchCanvas.width = size;
+    scratchCanvas.height = size;
+
+    const scratchItem: IconItem = {
+      id: '__mtz_bg__',
+      name: 'icon_background.png',
+      origName: 'icon_background.png',
+      origExt: 'png',
+      zipPath: 'res/drawable-xxhdpi/icon_background.png',
+      isMask: false,
+      width: size,
+      height: size,
+      canvas: scratchCanvas,
+      src32,
+      dstImageData: null,
+      dst32: null,
+      originalDataUrl: null,
+      recoloredCanvas: null,
+      recoloredDataUrl: null,
+      canvasDirty: true,
+      previewDirty: true,
+      hasTile: true,
+      bgIsLight: false,
+    };
+
+    const bgSpec: PaletteSpec = {
+      ...spec,
+      dstBg: resolved.effectiveBg,
+      dstFg: resolved.effectiveFg,
+      mode: 'vector',
+      invert: false,
+      autoDetectPolarity: false,
+      shadow: 'remove',
+      glow: {
+        ...spec.glow,
+        symbolGlow: 0,
+      },
+    };
+    recolorItemPixels(scratchItem, bgSpec, true);
+
+    const rawBgCanvas = document.createElement('canvas');
+    rawBgCanvas.width = size;
+    rawBgCanvas.height = size;
+    const rawBgCtx = rawBgCanvas.getContext('2d');
+    if (!rawBgCtx || !scratchItem.dstImageData) {
+      throw new Error('Canvas недоступен для генерации icon_background.png');
+    }
+    rawBgCtx.putImageData(scratchItem.dstImageData, 0, 0);
+    bgCtx.drawImage(rawBgCanvas, 0, 0);
+  }
   const backgroundBytes = await canvasToPngBytes(bgCanvas);
 
-  // 3. Border / rim glow overlay (transparent center)
+  // 3. Border / rim glow overlay (transparent center; disabled in 1:1 exact-color mode so unthemed icons don't get extra rims)
   const borderCanvas = document.createElement('canvas');
   borderCanvas.width = size;
   borderCanvas.height = size;
@@ -569,12 +946,12 @@ async function buildGlobalMtzLayers(
   if (!borderCtx) {
     throw new Error('Canvas недоступен для генерации icon_border.png');
   }
-  if (spec.glow.enabled && spec.glow.rimGlow > 0) {
+  if (!exactFlatLayers && spec.glow.enabled && spec.glow.rimGlow > 0) {
     const lineWidth = Math.max(
-      3,
+      2,
       Math.round(((spec.glow.rimThickness ?? 36) / 100) * 14)
     );
-    const alpha = Math.max(0.15, Math.min(0.85, spec.glow.rimGlow / 100));
+    const alpha = Math.max(0.08, Math.min(0.75, spec.glow.rimGlow / 100));
     const [r1, g1, b1] = spec.glow.color;
     const c1 = `rgba(${r1}, ${g1}, ${b1}, ${alpha.toFixed(3)})`;
     if (spec.glow.useSecondColor && spec.glow.secondColor) {
@@ -594,25 +971,22 @@ async function buildGlobalMtzLayers(
   const borderBytes = await canvasToPngBytes(borderCanvas);
 
   // 4. transform_config.xml for MIUI / HyperOS IconCustomizer global recolor
+  // Uses official <IconTransform> root tag.
+  // - In opaque 1:1 mode: both BlackColor/WhiteColor are #ff for flat exact color match.
+  // - In Glow mode: uses #00<fg>/#ff<fg> alpha-mask so unthemed icons blend cleanly over
+  //   glowing icon_background.png as lerp(glowBg, fg, t) without muddy darkening.
   let transformConfigXml: string | null = null;
   if (mode === 'full') {
-    const bgHex6 = rgbTupleToHex6(spec.dstBg);
-    const fgHex6 = rgbTupleToHex6(spec.dstFg);
-    const glowActive =
-      spec.glow.enabled &&
-      (spec.glow.intensity > 0 || (spec.glow.centerFill ?? 0) > 0);
-    // Transparent BlackColor lets glowing icon_background.png shine through behind fg symbol
-    const bgAlpha = glowActive ? '00' : 'ff';
     transformConfigXml = [
       '<?xml version="1.0" encoding="utf-8"?>',
-      '<Theme>',
+      '<IconTransform>',
       '  <IconFilters>',
       '    <Filter name="GrayScale">',
-      `      <Param name="BlackColor" value="#${bgAlpha}${bgHex6}" />`,
-      `      <Param name="WhiteColor" value="#ff${fgHex6}" />`,
+      `      <Param name="BlackColor" value="${resolved.blackArgb}" />`,
+      `      <Param name="WhiteColor" value="${resolved.whiteArgb}" />`,
       '    </Filter>',
       '  </IconFilters>',
-      '</Theme>',
+      '</IconTransform>',
     ].join('\n');
   }
 
@@ -739,12 +1113,62 @@ export async function buildMtzArchive(
   }
 
   const globalAutoTheme: MtzGlobalThemeMode = options?.globalAutoTheme ?? 'off';
+  // Fully automatic: always detect Glow vs flat mode and sample exact colors from the MTZ icons.
+  const autoGlowMode = Boolean(
+    options?.paletteSpec?.glow.enabled &&
+      (options.paletteSpec.glow.intensity > 0 || (options.paletteSpec.glow.centerFill ?? 0) > 0)
+  );
+  const globalAutoOpaque = options?.globalAutoOpaque ?? !autoGlowMode;
+  const globalAutoPolarity: MtzGlobalPolarityMode = options?.globalAutoPolarity ?? 'match';
+  const globalAutoSource: MtzGlobalColorSource = options?.globalAutoSource ?? 'sampled';
+
+  // Always extract actual dominant bg/fg tones directly from the rendered MTZ icons (dst32)
+  // so transform_config.xml and icon_background.png match the real icons — even with Glow,
+  // custom colors, excluded icons, or mixed polarity.
+  const sampled =
+    globalAutoSource === 'sampled' && items.length > 0
+      ? samplePaletteFromMtzIcons(items)
+      : null;
+
+  const sourceBgRgb = sampled
+    ? sampled.isMixedPolarity
+      ? sampled.darkRgb
+      : sampled.bgRgb
+    : options?.paletteSpec?.dstBg;
+  const sourceFgRgb = sampled
+    ? sampled.isMixedPolarity
+      ? sampled.lightRgb
+      : sampled.fgRgb
+    : options?.paletteSpec?.dstFg;
+  const sourceInvert = sampled ? false : Boolean(options?.paletteSpec?.invert);
+
+  const resolvedPalette =
+    sourceBgRgb && sourceFgRgb
+      ? resolveXiaomiGrayScaleColors(
+          sourceBgRgb,
+          sourceFgRgb,
+          sourceInvert,
+          sampled ? true : options?.paletteSpec?.autoDetectPolarity !== false,
+          globalAutoPolarity,
+          globalAutoOpaque
+        )
+      : null;
+  const effectiveBgHex = sampled?.bgHex || resolvedPalette?.effectiveBgHex || options?.bgHex || '#111521';
+  const effectiveFgHex = sampled?.fgHex || resolvedPalette?.effectiveFgHex || options?.fgHex || '#f2f5fc';
+
   const globalLayers =
     globalAutoTheme !== 'off' && options?.paletteSpec
       ? await buildGlobalMtzLayers(
-          options.paletteSpec,
+          sampled
+            ? { ...options.paletteSpec, autoDetectPolarity: true }
+            : options.paletteSpec,
           options.iconShape ?? 'shape-rounded',
-          globalAutoTheme
+          globalAutoTheme,
+          globalAutoOpaque,
+          globalAutoPolarity,
+          sourceBgRgb,
+          sourceFgRgb,
+          sourceInvert
         )
       : null;
 
@@ -762,10 +1186,8 @@ export async function buildMtzArchive(
 
         if (
           globalLayers &&
-          (base === 'icon_background.png' ||
-            base === 'icon_mask.png' ||
-            base === 'icon_border.png' ||
-            (globalLayers.transformConfigXml && lower === 'transform_config.xml'))
+          (STALE_TEMPLATE_ICON_LAYERS.has(base) ||
+            (globalLayers.transformConfigXml && base === 'transform_config.xml'))
         ) {
           continue;
         }
@@ -790,12 +1212,7 @@ export async function buildMtzArchive(
       const lowerNorm = norm.toLowerCase();
       const base = norm.split('/').pop() || norm;
       const lowerBase = base.toLowerCase();
-      if (
-        globalLayers &&
-        (lowerBase === 'icon_background.png' ||
-          lowerBase === 'icon_mask.png' ||
-          lowerBase === 'icon_border.png')
-      ) {
+      if (globalLayers && STALE_TEMPLATE_ICON_LAYERS.has(lowerBase)) {
         continue;
       }
       if (!writtenPaths.has(lowerNorm)) {
@@ -823,8 +1240,8 @@ export async function buildMtzArchive(
         onProgress?.('Генерация динамических часов и календаря...');
         await yieldToUi();
         const fancyEntries = await buildDynamicMtzFancyEntries({
-          bgHex: options.bgHex || '#111521',
-          fgHex: options.fgHex || '#f2f5fc',
+          bgHex: effectiveBgHex,
+          fgHex: effectiveFgHex,
           glowColorHex: options.glowColorHex,
           shape: options.iconShape ?? 'shape-rounded',
         });
@@ -936,8 +1353,8 @@ export async function buildMtzArchive(
       await yieldToUi();
       const coverBytes = await generateMtzPreviewCoverBytes(items, {
         title: titleTrim || 'Recolored Icons',
-        bgHex: options?.bgHex,
-        fgHex: options?.fgHex,
+        bgHex: effectiveBgHex,
+        fgHex: effectiveFgHex,
         shape: options?.iconShape ?? 'shape-rounded',
         wallpaperBlob: options?.wallpaperBlob,
       });

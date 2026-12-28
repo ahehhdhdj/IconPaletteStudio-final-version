@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type JSZip from 'jszip';
 import { BatchPhotoModal } from './components/BatchPhotoModal';
 import { CompareModal } from './components/CompareModal';
@@ -32,6 +32,7 @@ import {
   buildMtzArchive,
   buildZipArchive,
   extractImagesFromFileList,
+  samplePaletteFromMtzIcons,
 } from './utils/archiveHandler';
 import {
   isNativeAndroid,
@@ -118,6 +119,9 @@ const DEFAULT_UI_PREFS: UiPrefs = {
     overwrite: true,
     autoDetectPolarity: true,
     globalAutoTheme: 'full',
+    globalAutoOpaque: true,
+    globalAutoPolarity: 'match',
+    globalAutoSource: 'sampled',
     themeTitle: '',
     themeAuthor: '',
     themeDesigner: '',
@@ -193,6 +197,9 @@ function loadInitialUiPrefs(): UiPrefs {
           ...(parsed.mtzExport || {}),
           autoDetectPolarity: parsed.mtzExport?.autoDetectPolarity ?? true,
           globalAutoTheme: parsed.mtzExport?.globalAutoTheme ?? 'full',
+          globalAutoOpaque: parsed.mtzExport?.globalAutoOpaque ?? true,
+          globalAutoPolarity: parsed.mtzExport?.globalAutoPolarity ?? 'match',
+          globalAutoSource: parsed.mtzExport?.globalAutoSource ?? 'sampled',
         },
         wallpaper: {
           ...DEFAULT_UI_PREFS.wallpaper,
@@ -1159,6 +1166,13 @@ export function App() {
   const handleShadowChange = (nextShadow: ShadowMode) => {
     setShadow(nextShadow);
   };
+
+  const sampledMtzColors = useMemo(() => {
+    if (activeTab !== 'mtz' || !items.length) return null;
+    return samplePaletteFromMtzIcons(items);
+    // renderSeq changes whenever icon pixels are recolored
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, items, renderSeq]);
 
   const handleFilesSelected = useCallback(
     async (files: File[], galleryOnly = false) => {
@@ -2226,6 +2240,11 @@ export function App() {
           onOpenDesktopPreview={() => setDesktopPreviewOpen(true)}
           onExportProjectBackup={handleExportProjectBackup}
           onImportProjectBackup={handleImportProjectBackup}
+          paletteBgHex={bgHex}
+          paletteFgHex={fgHex}
+          paletteInvert={polarity === 'invert'}
+          studioGlowEnabled={glowEnabled && (glowIntensity > 0 || glowCenterFill > 0)}
+          sampledMtzColors={sampledMtzColors}
         />
       ) : (
         <main>

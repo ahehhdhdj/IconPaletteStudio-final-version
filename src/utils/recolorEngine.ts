@@ -527,6 +527,20 @@ export function makeTargetLut(
     return { kind: 'luma', lut, fgWeightByteLut };
   }
 
+  if (mode === 'xiaomi') {
+    // Exact MIUI/HyperOS IconCustomizer GrayScale formula:
+    // L = (77*R + 150*G + 29*B) >> 8, linear lerp across full [0..255] range.
+    for (let l = 0; l < 256; l++) {
+      const t = darkIsFg ? 1 - l / 255 : l / 255;
+      fgWeightByteLut[l] = (t * 255 + 0.5) | 0;
+      const r = (bgR + (fgR - bgR) * t + 0.5) | 0;
+      const g = (bgG + (fgG - bgG) * t + 0.5) | 0;
+      const b = (bgB + (fgB - bgB) * t + 0.5) | 0;
+      lut[l] = (r & 0xff) | ((g & 0xff) << 8) | ((b & 0xff) << 16);
+    }
+    return { kind: 'luma', lut, fgWeightByteLut };
+  }
+
   if (mode === 'luma') {
     for (let l = 0; l < 256; l++) {
       const lv = darkIsFg ? l : 255 - l;

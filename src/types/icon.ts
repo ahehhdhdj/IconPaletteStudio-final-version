@@ -1,4 +1,4 @@
-export type RecolorMode = 'adaptive' | 'strict2' | 'luma' | 'vector';
+export type RecolorMode = 'adaptive' | 'strict2' | 'luma' | 'vector' | 'xiaomi';
 export type PolarityMode = 'auto' | 'invert';
 export type ShadowMode = 'neutral' | 'remove' | 'asis';
 export type IconShape = 'shape-rounded' | 'shape-circle' | 'shape-square';
@@ -52,6 +52,8 @@ export interface WallpaperPrefs {
 
 export type MtzWallpaperTarget = 'none' | 'both' | 'home' | 'lock';
 export type MtzGlobalThemeMode = 'off' | 'layers' | 'full';
+export type MtzGlobalPolarityMode = 'match' | 'raw' | 'swap';
+export type MtzGlobalColorSource = 'sampled' | 'palette';
 export type ExportSize = 0 | 192 | 256 | 512;
 export type ExportShapeMask =
   | 'none'
@@ -67,6 +69,9 @@ export interface MtzExportPrefs {
   overwrite: boolean;
   autoDetectPolarity?: boolean; // Авто-определение фона/символа (защита от инверсии)
   globalAutoTheme?: MtzGlobalThemeMode; // Автоперекрас всех системных иконок в MTZ (transform_config.xml + слои)
+  globalAutoOpaque?: boolean; // Непрозрачный BlackColor (#ff) для точного совпадения 1:1 с иконками из MTZ
+  globalAutoPolarity?: MtzGlobalPolarityMode; // Сопоставление BlackColor/WhiteColor в transform_config.xml
+  globalAutoSource?: MtzGlobalColorSource; // Источник цветов автопокраса: 'sampled' (из самих иконок MTZ) или 'palette'
   themeTitle?: string;
   themeAuthor?: string;
   themeDesigner?: string;
